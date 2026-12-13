@@ -1,11 +1,11 @@
 import json
 import logging
-from unittest.mock import ANY, Mock, call, patch
+from unittest.mock import ANY, DEFAULT, MagicMock, Mock, call, patch
 
 import paho.mqtt.client as mqtt
 import pytest
 from paho.mqtt.packettypes import PacketTypes
-from psycopg import OperationalError
+from psycopg import OperationalError, errors
 
 from nexuscore_ingestion import mqtt_subscriber
 from nexuscore_ingestion.config import MQTTSettings
@@ -415,7 +415,10 @@ def test_commit_failure_skips_ack(client, message, transaction):
 @pytest.fixture
 def quarantine_conn():
     with patch.object(quarantine_repository, "pool") as pool:
-        yield pool.connection.return_value.__enter__.return_value
+        conn = pool.connection.return_value.__enter__.return_value
+        conn.closed = False
+        conn.transaction.side_effect = lambda name=None: MagicMock() if name else DEFAULT
+        yield conn
 
 
 @pytest.mark.parametrize("payload", [b'{"broken":', b"\x80\xff", b"{}"])
@@ -437,6 +440,35 @@ def test_invalid_delivery_commits_before_ack(
         call.commit(None, None, None),
         call.ack(42, 1),
     ]
+
+
+@pytest.mark.parametrize("failure", [None, "fallback", "commit"])
+def test_jsonb_fallback_ack_requires_outer_commit(
+    client, message, quarantine_conn, save, failure
+):
+    message.payload = b'{"temperature":1e-999999}'
+    diagnostic = Mock()
+    diagnostic.fetchone.return_value = ("22003",)
+    quarantine_conn.execute.side_effect = [
+        errors.NumericValueOutOfRange(),
+        diagnostic,
+        OperationalError("offline") if failure == "fallback" else DEFAULT,
+    ]
+    commit = quarantine_conn.transaction.return_value.__exit__
+    if failure == "commit":
+        commit.side_effect = OperationalError("commit failed")
+    order = Mock()
+    order.attach_mock(commit, "commit")
+    order.attach_mock(client.ack, "ack")
+
+    client.on_message(client, client.user_data_get(), message)
+
+    save.assert_not_called()
+    assert quarantine_conn.execute.call_count == 3
+    if failure:
+        client.ack.assert_not_called()
+    else:
+        assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
 
 
 @pytest.mark.parametrize("stage", ["insert", "commit"])

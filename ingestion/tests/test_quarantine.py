@@ -1,18 +1,28 @@
 import base64
 import json
-from unittest.mock import patch
+from unittest.mock import ANY, DEFAULT, MagicMock, Mock, call, patch
 from uuid import UUID
 
 import pytest
-from psycopg import OperationalError
+from psycopg import OperationalError, errors
 
 from nexuscore_ingestion.repositories import quarantine
 
 
 @pytest.fixture
-def conn():
+def savepoint():
+    return MagicMock()
+
+
+@pytest.fixture
+def conn(savepoint):
     with patch.object(quarantine, "pool") as pool:
-        yield pool.connection.return_value.__enter__.return_value
+        connection = pool.connection.return_value.__enter__.return_value
+        connection.closed = False
+        connection.transaction.side_effect = (
+            lambda name=None: savepoint if name else DEFAULT
+        )
+        yield connection
 
 
 def test_store_original_json_and_reason(conn):
@@ -34,7 +44,10 @@ def test_store_original_json_and_reason(conn):
     conn.transaction.return_value.__exit__.assert_called_once_with(None, None, None)
 
 
-@pytest.mark.parametrize("payload", [b"{}", b"null", b"[]", b'"text"', b"123"])
+@pytest.mark.parametrize(
+    "payload",
+    [b"{}", b"null", b"[]", b'"text"', b"123", b"1e999", b"1e-999", br'"\ud83c\udf21"'],
+)
 def test_json_without_identifiers(conn, payload):
     quarantine.save_quarantine(payload, "Schema mismatch")
     params = conn.execute.call_args.args[1]
@@ -56,21 +69,143 @@ def test_extract_identifiers_independently(conn, bad_id):
     [
         b'{"broken":',
         b"\xff\x00\x80",
+        b'{"mode":"a\x00b"}',
+        b'"\xed\xa0\x80"',
         b"",
         b'{"temperature":NaN}',
         br'{"invalid":["\u0000"]}',
         br'{"\ud800":0}',
+        br'{"mode":"\udfff"}',
     ],
 )
 def test_bytes_unsuitable_for_jsonb_round_trip(conn, payload):
     quarantine.save_quarantine(payload, "Rejected")
 
+    conn.execute.assert_called_once()
     event_id, device_id, encoded, reason = conn.execute.call_args.args[1]
     assert event_id is None and device_id is None
     assert reason == "Rejected"
     wrapper = json.loads(encoded)
     assert wrapper["encoding"] == "base64"
     assert base64.b64decode(wrapper["data"], validate=True) == payload
+
+
+def diagnostic(code):
+    result = Mock()
+    result.fetchone.return_value = (code,)
+    return result
+
+
+@pytest.mark.parametrize(
+    "number", [b"1e999999", b"1e-999999", b"-2E+131072", b"1e-16384"]
+)
+def test_jsonb_range_error_rolls_back_before_lossless_retry(conn, savepoint, number):
+    event_id = UUID(int=1)
+    device_id = UUID(int=2)
+    payload = (
+        f' {{ "event_id":"{event_id}", "device_id":"{device_id}", "value":'.encode()
+        + number
+        + b" }\n"
+    )
+    error = errors.NumericValueOutOfRange()
+    conn.execute.side_effect = [error, diagnostic("22003"), conn.execute.return_value]
+    order = Mock()
+    order.attach_mock(conn.execute, "execute")
+    order.attach_mock(savepoint.__exit__, "rollback")
+    order.attach_mock(conn.transaction.return_value.__exit__, "commit")
+
+    assert quarantine.save_quarantine(payload, "Rejected") is True
+
+    insert, check, fallback = conn.execute.call_args_list
+    assert conn.transaction.call_args_list == [call(), call("quarantine_jsonb")]
+    assert "INSERT INTO telemetry_quarantine" in insert.args[0]
+    assert insert.args[1] == (event_id, device_id, payload.decode(), "Rejected")
+    assert "pg_input_error_info" in check.args[0]
+    assert check.args[1] == (payload.decode(),)
+    assert fallback.args[0] == insert.args[0]
+    assert fallback.args[1] == (event_id, device_id, ANY, "Rejected")
+    wrapper = json.loads(fallback.args[1][2])
+    assert wrapper["encoding"] == "base64"
+    assert base64.b64decode(wrapper["data"], validate=True) == payload
+    assert order.mock_calls == [
+        call.execute(*insert.args),
+        call.rollback(type(error), error, ANY),
+        call.execute(*check.args),
+        call.execute(*fallback.args),
+        call.execute().fetchone(),
+        call.commit(None, None, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        errors.ForeignKeyViolation(),
+        errors.LockNotAvailable(),
+        errors.InsufficientPrivilege(),
+        errors.QueryCanceled(),
+        OperationalError("offline"),
+    ],
+)
+def test_unrelated_insert_error_never_retries(conn, error):
+    conn.execute.side_effect = error
+    with pytest.raises(type(error)) as caught:
+        quarantine.save_quarantine(b"{}", "Rejected")
+    assert caught.value is error
+    conn.execute.assert_called_once()
+
+
+@pytest.mark.parametrize("code", [None, "22P02"])
+def test_insert_error_requires_matching_jsonb_diagnostic(conn, code):
+    error = errors.NumericValueOutOfRange("unrelated overflow")
+    conn.execute.side_effect = [error, diagnostic(code)]
+    with pytest.raises(errors.NumericValueOutOfRange) as caught:
+        quarantine.save_quarantine(b"{}", "Rejected")
+    assert caught.value is error
+    assert conn.execute.call_count == 2
+
+
+@pytest.mark.parametrize("stage", ["diagnostic", "fallback", "commit"])
+def test_jsonb_retry_failure_propagates(conn, stage):
+    failure = OperationalError(f"{stage} failed")
+    conn.execute.side_effect = [
+        errors.NumericValueOutOfRange(),
+        failure if stage == "diagnostic" else diagnostic("22003"),
+        failure if stage == "fallback" else conn.execute.return_value,
+    ]
+    if stage == "commit":
+        conn.transaction.return_value.__exit__.side_effect = failure
+    with pytest.raises(OperationalError) as caught:
+        quarantine.save_quarantine(b"1e999999", "Rejected")
+    assert caught.value is failure
+    assert conn.execute.call_count == (2 if stage == "diagnostic" else 3)
+
+
+def test_fallback_representation_error_is_not_retried(conn):
+    failure = errors.InvalidTextRepresentation()
+    conn.execute.side_effect = [
+        errors.NumericValueOutOfRange(), diagnostic("22003"), failure
+    ]
+    with pytest.raises(errors.InvalidTextRepresentation) as caught:
+        quarantine.save_quarantine(b"1e999999", "Rejected")
+    assert caught.value is failure
+    assert conn.execute.call_count == 3
+
+
+def test_fallback_without_returned_row_is_not_success(conn):
+    conn.execute.return_value.fetchone.return_value = None
+    conn.execute.side_effect = [errors.NumericValueOutOfRange(), diagnostic("22003"), DEFAULT]
+    with pytest.raises(RuntimeError, match="returned no row"):
+        quarantine.save_quarantine(b"1e-999999", "Rejected")
+
+
+def test_closed_connection_cannot_confirm_commit(conn):
+    def disconnect(*args):
+        conn.closed = True
+
+    conn.transaction.return_value.__exit__.side_effect = disconnect
+    with pytest.raises(OperationalError, match="commit could not be confirmed"):
+        quarantine.save_quarantine(b"{}", "Rejected")
 
 
 @pytest.mark.parametrize("stage", ["insert", "commit"])

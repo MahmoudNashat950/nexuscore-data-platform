@@ -2,7 +2,27 @@ import base64
 import json
 from uuid import UUID
 
+from psycopg import OperationalError, errors
+
 from nexuscore_ingestion.database import pool
+
+
+_INSERT = """
+    INSERT INTO telemetry_quarantine (
+        event_id, device_id, original_payload, rejection_reason
+    )
+    VALUES (%s, %s, %s::jsonb, %s)
+    RETURNING quarantine_id
+"""
+
+_JSONB_INPUT_ERRORS = (
+    errors.NumericValueOutOfRange,
+    errors.InvalidTextRepresentation,
+    errors.UntranslatableCharacter,
+    errors.CharacterNotInRepertoire,
+    errors.InvalidJsonText,
+    errors.ProgramLimitExceeded,
+)
 
 
 def _optional_uuid(value: object) -> UUID | None:
@@ -36,36 +56,57 @@ def _check_jsonb_text(value: object) -> None:
 
 def save_quarantine(payload: bytes, rejection_reason: str) -> bool:
     """Return True only after the rejected delivery has been committed."""
+    raw = bytes(payload)
     data = None
     try:
-        original = payload.decode("utf-8")
+        original = raw.decode("utf-8")
         data = json.loads(original, parse_constant=_reject_constant)
         if "\\u" in original:
             _check_jsonb_text(data)
     except (ValueError, RecursionError):
-        original = json.dumps(
-            {"encoding": "base64", "data": base64.b64encode(payload).decode("ascii")}
-        )
+        original = None
 
     fields = data if isinstance(data, dict) else {}
     event_id = _optional_uuid(fields.get("event_id"))
     device_id = _optional_uuid(fields.get("device_id"))
 
-    # Pass the original JSON text to PostgreSQL to avoid float rounding and
-    # preserve top-level JSON null separately from SQL NULL.
     with pool.connection() as conn:
         with conn.transaction():
-            cursor = conn.execute(
-                """
-                INSERT INTO telemetry_quarantine (
-                    event_id, device_id, original_payload, rejection_reason
+            if original is not None:
+                try:
+                    # Nested Psycopg transactions roll back to a savepoint on error.
+                    # Send untouched text to retain numeric precision and JSON null.
+                    with conn.transaction("quarantine_jsonb"):
+                        cursor = conn.execute(
+                            _INSERT, (event_id, device_id, original, rejection_reason)
+                        )
+                except _JSONB_INPUT_ERRORS as exc:
+                    # A trigger or another column can raise the same SQLSTATE.
+                    # Confirm it against just the payload before retrying.
+                    diagnostic = conn.execute(
+                        """
+                        SELECT sql_error_code
+                        FROM pg_catalog.pg_input_error_info(%s, 'pg_catalog.jsonb')
+                        """,
+                        (original,),
+                    ).fetchone()
+                    if diagnostic is None or diagnostic[0] != exc.sqlstate:
+                        raise
+                    original = None
+
+            if original is None:
+                wrapper = json.dumps(
+                    {"encoding": "base64", "data": base64.b64encode(raw).decode("ascii")}
                 )
-                VALUES (%s, %s, %s::jsonb, %s)
-                RETURNING quarantine_id
-                """,
-                (event_id, device_id, original, rejection_reason),
-            )
+                cursor = conn.execute(
+                    _INSERT, (event_id, device_id, wrapper, rejection_reason)
+                )
+
             if cursor.fetchone() is None:
                 raise RuntimeError("Quarantine insert returned no row")
+
+        # Psycopg can skip COMMIT on a connection already marked closed.
+        if conn.closed:
+            raise OperationalError("Quarantine commit could not be confirmed")
 
     return True
