@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from nexuscore_ingestion.config import MQTTSettings
 from nexuscore_ingestion.database import pool
+from nexuscore_ingestion.repositories.quarantine import save_quarantine
 from nexuscore_ingestion.repositories.telemetry import save_telemetry
 from nexuscore_ingestion.schemas import TelemetryEvent
 
@@ -19,6 +20,7 @@ QOS = 1
 class ProcessingOutcome(StrEnum):
     PERSISTED = "persisted"
     DUPLICATE = "duplicate"
+    QUARANTINED = "quarantined"
     INVALID_PAYLOAD = "invalid_payload"
     PERSISTENCE_ERROR = "persistence_error"
     PROCESSING_ERROR = "processing_error"
@@ -32,6 +34,21 @@ def _parse_json_float(value: str) -> float:
     return number
 
 
+def _quarantine_invalid(payload: bytes, reason: str) -> ProcessingOutcome:
+    try:
+        stored = save_quarantine(payload, reason)
+    except Exception:
+        logger.exception("Failed to quarantine invalid telemetry")
+        return ProcessingOutcome.INVALID_PAYLOAD
+
+    if stored is not True:
+        logger.error("Quarantine repository did not confirm persistence")
+        return ProcessingOutcome.INVALID_PAYLOAD
+
+    logger.info("Quarantined invalid telemetry")
+    return ProcessingOutcome.QUARANTINED
+
+
 def process_telemetry(payload: bytes) -> ProcessingOutcome:
     """Validate and persist one payload independently of MQTT delivery."""
     try:
@@ -40,16 +57,33 @@ def process_telemetry(payload: bytes) -> ProcessingOutcome:
             parse_constant=_parse_json_float,
             parse_float=_parse_json_float,
         )
-        event = TelemetryEvent.model_validate(data)
-    except UnicodeDecodeError:
+    except UnicodeDecodeError as exc:
         logger.warning("Rejected telemetry payload with invalid UTF-8")
-        return ProcessingOutcome.INVALID_PAYLOAD
-    except ValidationError as exc:
-        logger.warning("Telemetry validation failed (%d errors)", exc.error_count())
-        return ProcessingOutcome.INVALID_PAYLOAD
+        return _quarantine_invalid(payload, f"Invalid UTF-8 at byte {exc.start}")
+    except json.JSONDecodeError as exc:
+        logger.warning("Rejected invalid telemetry JSON")
+        return _quarantine_invalid(
+            payload, f"Invalid JSON at character {exc.pos} ({exc.msg})"
+        )
     except (ValueError, RecursionError):
         logger.warning("Rejected invalid or excessively nested telemetry JSON")
-        return ProcessingOutcome.INVALID_PAYLOAD
+        return _quarantine_invalid(
+            payload, "Invalid numeric value or excessive JSON nesting"
+        )
+    except Exception:
+        logger.exception("Unexpected error decoding telemetry payload")
+        return ProcessingOutcome.PROCESSING_ERROR
+
+    try:
+        event = TelemetryEvent.model_validate(data)
+    except ValidationError as exc:
+        logger.warning("Telemetry validation failed (%d errors)", exc.error_count())
+        errors = exc.errors(
+            include_input=False, include_context=False, include_url=False
+        )
+        return _quarantine_invalid(
+            payload, f"Telemetry validation failed {json.dumps(errors)}"
+        )
     except Exception:
         logger.exception("Unexpected error processing telemetry payload")
         return ProcessingOutcome.PROCESSING_ERROR
@@ -81,6 +115,7 @@ def on_message(client: mqtt.Client, topic: str, message: mqtt.MQTTMessage) -> No
     if message.qos <= 0 or (
         outcome is not ProcessingOutcome.PERSISTED
         and outcome is not ProcessingOutcome.DUPLICATE
+        and outcome is not ProcessingOutcome.QUARANTINED
     ):
         return
 

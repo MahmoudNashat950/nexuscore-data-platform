@@ -316,7 +316,9 @@ The ingestion service follows this sequence:
 9. Commit the transaction.
 10. Send application-level acknowledgment.
 
-Invalid events remain unacknowledged until durable quarantine is implemented.
+Invalid events follow a separate transaction that stores the original payload
+and rejection reason in `telemetry_quarantine`. The subscriber acknowledges
+QoS 1 deliveries only after that transaction commits.
 
 Duplicate events are not inserted again.
 
@@ -350,14 +352,14 @@ If database persistence fails, do not send the application-level acknowledgment.
 | Python telemetry schemas | — | Implemented |
 | Database connection pool | — | Implemented |
 | Telemetry persistence repository | — | Implemented |
-| MQTT subscriber and manual acknowledgment after persistence or deduplication | — | Implemented |
+| MQTT subscriber and manual acknowledgment after persistence, deduplication, or quarantine | — | Implemented |
+| Invalid telemetry quarantine repository | — | Implemented |
 | Schema validation tests | — | 7 tests passing |
 
 ### Planned / Not Yet Implemented
 
 - Alerts database table.
 - Database-backed device and tenant/site validation.
-- Quarantine processing.
 - Device offline-status monitoring.
 - Automatic data-retention policies.
 - Integration and end-to-end tests.

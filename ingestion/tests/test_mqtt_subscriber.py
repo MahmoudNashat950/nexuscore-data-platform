@@ -1,6 +1,6 @@
 import json
 import logging
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 import paho.mqtt.client as mqtt
 import pytest
@@ -15,6 +15,7 @@ from nexuscore_ingestion.mqtt_subscriber import (
     process_telemetry,
     run_subscriber,
 )
+from nexuscore_ingestion.repositories import quarantine as quarantine_repository
 from nexuscore_ingestion.repositories import telemetry as telemetry_repository
 from nexuscore_ingestion.schemas import TelemetryEvent
 
@@ -161,6 +162,13 @@ def save():
         yield save
 
 
+@pytest.fixture
+def quarantine():
+    with patch.object(mqtt_subscriber, "save_quarantine", autospec=True) as store:
+        store.return_value = True
+        yield store
+
+
 @pytest.mark.parametrize(
     "stored, expected, log_message",
     [
@@ -187,9 +195,11 @@ def test_valid_telemetry(telemetry, save, caplog, stored, expected, log_message)
         (b"[]", "validation failed"),
     ],
 )
-def test_invalid_payload(payload, reason, save, caplog):
-    assert process_telemetry(payload) is ProcessingOutcome.INVALID_PAYLOAD
+def test_invalid_payload(payload, reason, save, quarantine, caplog):
+    assert process_telemetry(payload) is ProcessingOutcome.QUARANTINED
     save.assert_not_called()
+    quarantine.assert_called_once_with(payload, ANY)
+    assert reason in quarantine.call_args.args[1]
     assert reason in caplog.text
 
 
@@ -202,16 +212,19 @@ def test_invalid_payload(payload, reason, save, caplog):
         {"measurements": {"temperature": True}},
     ],
 )
-def test_schema_rejection(telemetry, changes, save):
+def test_schema_rejection(telemetry, changes, save, quarantine):
     payload = json.dumps(telemetry | changes).encode()
-    assert process_telemetry(payload) is ProcessingOutcome.INVALID_PAYLOAD
+    assert process_telemetry(payload) is ProcessingOutcome.QUARANTINED
     save.assert_not_called()
+    quarantine.assert_called_once_with(payload, ANY)
+    assert next(iter(changes)) in quarantine.call_args.args[1]
 
 
 @pytest.mark.parametrize("number", [b"NaN", b"Infinity", b"1e999"])
-def test_non_finite_measurement(telemetry, number, save):
+def test_non_finite_measurement(telemetry, number, save, quarantine):
     payload = json.dumps(telemetry).encode().replace(b"25.5", number)
-    assert process_telemetry(payload) is ProcessingOutcome.INVALID_PAYLOAD
+    assert process_telemetry(payload) is ProcessingOutcome.QUARANTINED
+    quarantine.assert_called_once_with(payload, ANY)
     save.assert_not_called()
 
 
@@ -235,12 +248,14 @@ def test_unexpected_repository_result(telemetry, save):
     save.assert_called_once()
 
 
-def test_unexpected_processing_exception(telemetry, save, caplog):
-    with patch.object(TelemetryEvent, "model_validate", side_effect=RuntimeError):
+@pytest.mark.parametrize("error", [RuntimeError, ValueError])
+def test_unexpected_processing_exception(telemetry, save, quarantine, caplog, error):
+    with patch.object(TelemetryEvent, "model_validate", side_effect=error):
         outcome = process_telemetry(json.dumps(telemetry).encode())
 
     assert outcome is ProcessingOutcome.PROCESSING_ERROR
     save.assert_not_called()
+    quarantine.assert_not_called()
     assert "Unexpected error processing" in caplog.text
 
 
@@ -253,7 +268,12 @@ def message(telemetry):
 
 
 @pytest.mark.parametrize(
-    "outcome", [ProcessingOutcome.PERSISTED, ProcessingOutcome.DUPLICATE]
+    "outcome",
+    [
+        ProcessingOutcome.PERSISTED,
+        ProcessingOutcome.DUPLICATE,
+        ProcessingOutcome.QUARANTINED,
+    ],
 )
 @pytest.mark.parametrize("mid, qos", [(42, 1), (1234, 2)])
 def test_ack_after_processing(client, message, outcome, mid, qos, caplog):
@@ -342,6 +362,88 @@ def test_commit_failure_skips_ack(client, message, transaction):
     client.on_message(client, client.user_data_get(), message)
 
     transaction.__exit__.assert_called_once_with(None, None, None)
+    client.ack.assert_not_called()
+
+
+@pytest.fixture
+def quarantine_conn():
+    with patch.object(quarantine_repository, "pool") as pool:
+        yield pool.connection.return_value.__enter__.return_value
+
+
+@pytest.mark.parametrize("payload", [b'{"broken":', b"\x80\xff", b"{}"])
+def test_invalid_delivery_commits_before_ack(
+    client, message, payload, quarantine_conn, save
+):
+    message.payload = payload
+    order = Mock()
+    order.attach_mock(quarantine_conn.execute, "insert")
+    order.attach_mock(quarantine_conn.transaction.return_value.__exit__, "commit")
+    order.attach_mock(client.ack, "ack")
+
+    client.on_message(client, client.user_data_get(), message)
+
+    save.assert_not_called()
+    assert order.mock_calls == [
+        call.insert(ANY, ANY),
+        call.insert().fetchone(),
+        call.commit(None, None, None),
+        call.ack(42, 1),
+    ]
+
+
+@pytest.mark.parametrize("stage", ["insert", "commit"])
+def test_quarantine_failure_skips_ack_and_allows_next_delivery(
+    client, message, quarantine_conn, stage, caplog
+):
+    message.payload = b"{}"
+    operation = (
+        quarantine_conn.execute
+        if stage == "insert"
+        else quarantine_conn.transaction.return_value.__exit__
+    )
+    operation.side_effect = OperationalError(f"{stage} failed")
+    client.on_message(client, client.user_data_get(), message)
+
+    client.ack.assert_not_called()
+    assert "Failed to quarantine" in caplog.text
+    operation.side_effect = None
+    client.on_message(client, client.user_data_get(), message)
+    client.ack.assert_called_once_with(42, 1)
+
+
+def test_unconfirmed_quarantine_skips_ack(client, message, quarantine):
+    quarantine.return_value = False
+    message.payload = b"{}"
+    client.on_message(client, client.user_data_get(), message)
+    quarantine.assert_called_once_with(message.payload, ANY)
+    client.ack.assert_not_called()
+
+
+def test_failed_quarantine_leaves_payload_invalid(quarantine):
+    quarantine.side_effect = OperationalError("unavailable")
+    assert process_telemetry(b"{}") is ProcessingOutcome.INVALID_PAYLOAD
+
+
+def test_ack_exception_after_quarantine_allows_next_delivery(
+    client, message, quarantine
+):
+    message.payload = b"{}"
+    client.ack.side_effect = [RuntimeError("ack failed"), mqtt.MQTT_ERR_SUCCESS]
+    client.on_message(client, client.user_data_get(), message)
+    client.ack.assert_called_once_with(42, 1)
+
+    message.mid = 43
+    client.on_message(client, client.user_data_get(), message)
+    assert quarantine.call_count == 2
+    assert client.ack.call_args_list == [call(42, 1), call(43, 1)]
+
+
+def test_qos_zero_quarantines_without_ack(client, message, quarantine):
+    message.qos = 0
+    message.payload = b"invalid"
+    client.on_message(client, client.user_data_get(), message)
+    quarantine.assert_called_once_with(message.payload, ANY)
     client.ack.assert_not_called()
 
 
