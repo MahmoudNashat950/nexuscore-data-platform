@@ -27,6 +27,7 @@ realistic smart-building telemetry.
 - [x] MQTT broker setup
 - [x] PostgreSQL + TimescaleDB setup
 - [x] Database schema
+- [x] POC building and device provisioning
 - [ ] Device simulator
 - [ ] Telemetry ingestion
 - [ ] Backend APIs
@@ -66,3 +67,22 @@ the three migrations on an empty schema or verifies an existing installation.
 It stops on untracked objects or ambiguous history. Ingestion checks readiness
 before connecting to MQTT. See [database initialization and status](docs/database-design.md#local-database-initialization)
 for inspection commands and failure handling.
+
+### Provision the smart-building POC
+
+After database initialization, run this command from the repository root.
+It can run before starting the subscriber.
+
+```bash
+ingestion/.venv/bin/python -m nexuscore_ingestion.provision
+```
+
+This creates one tenant, one site, two buildings, six floors, 30 rooms and
+100 devices. Each building has 50 devices across 15 rooms. The inventory has
+25 environmental sensors, 15 energy meters, 20 occupancy sensors, 20 smart
+lights and 20 HVAC devices.
+
+Rerun the same command to verify existing records and add missing ones.
+Conflicts abort the transaction. Existing UUIDs and device states are preserved.
+The [inventory query](docs/database-design.md#poc-device-inventory) lists the
+database UUIDs, codes and room assignments for the future simulator.

@@ -76,6 +76,68 @@ The initial POC supports:
 - 10 telemetry events per second.
 - 90-day raw telemetry retention.
 
+### Provision the POC
+
+Run these commands from the repository root with the local stack running.
+
+```bash
+ingestion/.venv/bin/python -m nexuscore_ingestion.migrations &&
+ingestion/.venv/bin/python -m nexuscore_ingestion.provision
+```
+
+The provisioner checks migrations 001–003 and the device trigger in
+`nexuscore.public`. It uses the local ingestion connection settings and a
+transaction advisory lock to serialize concurrent provisioning runs.
+
+The **NexusCore POC** tenant has one **Main Campus** site. Buildings A and B
+each have three floors with five rooms per floor. Each floor has two offices,
+a meeting room and a corridor. Floors 1 and 2 have an equipment room, and
+floor 3 has a server room. This gives each building six offices, three
+meeting rooms, three corridors, two equipment rooms and one server room.
+
+| Device type | Code range | Building A | Building B | Total |
+|---|---|---:|---:|---:|
+| Environmental sensor | TEMP-001 to TEMP-025 | 13 | 12 | 25 |
+| Energy meter | ENERGY-001 to ENERGY-015 | 7 | 8 | 15 |
+| Occupancy sensor | OCC-001 to OCC-020 | 10 | 10 | 20 |
+| Smart lighting | LIGHT-001 to LIGHT-020 | 10 | 10 | 20 |
+| HVAC | HVAC-001 to HVAC-020 | 10 | 10 | 20 |
+| **Total** | | **50** | **50** | **100** |
+
+Offices and meeting rooms have an environmental sensor, occupancy sensor,
+light and HVAC unit. Each corridor has a floor meter, with occupancy and
+lighting on the first floor. Equipment and server rooms have environmental
+sensors and meters. Both server rooms have HVAC, and A has a second rack
+sensor. Each building has a mains meter on floor 1. B also has a campus
+feed meter on floor 2.
+
+UUIDv5 assigns stable IDs to the POC hierarchy and devices. The command
+compares the expected IDs, names, parent links, types and codes before
+inserting missing rows. It stops on a conflicting UUID, tenant name or
+device code, or an unexpected record in the POC tenant. Other tenants
+remain untouched. The existing trigger creates an offline state for each
+new device. A missing state or failed insert rolls back the entire run.
+Reruns preserve operational fields such as connectivity and last measurements.
+
+### POC device inventory
+
+Run this query against `nexuscore` to list the 100 POC devices. The future
+simulator should read the stored `device_id`, `tenant_id`, `site_id` and
+`device_type` from this result. Device codes are human-readable labels.
+
+```sql
+SELECT d.device_id, d.device_code, d.device_type, d.tenant_id, d.site_id,
+       d.room_id, b.name AS building, f.floor_number, r.name AS room,
+       r.room_type, d.lifecycle_status, ds.connectivity_status
+FROM public.devices AS d
+JOIN public.rooms AS r ON r.room_id = d.room_id
+JOIN public.floors AS f ON f.floor_id = r.floor_id
+JOIN public.buildings AS b ON b.building_id = f.building_id
+JOIN public.device_state AS ds ON ds.device_id = d.device_id
+WHERE d.tenant_id = 'd97a341a-7a87-5b4b-98d2-1de051b31019'
+ORDER BY d.device_code;
+```
+
 ## 2. Entity Relationship Diagram
 
 ![NexusCore Entity Relationship Diagram](https://github.com/user-attachments/assets/3e95072e-28ec-478a-bf7f-93efc151d64e)
@@ -387,7 +449,7 @@ If database persistence fails, do not send the application-level acknowledgment.
 
 ## 8. Implementation Notes
 
-- PostgreSQL generates internal entity UUIDs.
+- PostgreSQL generates entity UUIDs by default. POC provisioning supplies stable UUIDv5 values.
 - The simulator generates telemetry event UUIDs.
 - Event timestamps use UTC.
 - Backend assigns `ingested_at`.
@@ -407,6 +469,7 @@ If database persistence fails, do not send the application-level acknowledgment.
 | Organization hierarchy | 001 | Implemented |
 | Device management | 002 | Implemented |
 | Automatic device-state creation | 002 | Implemented |
+| Deterministic POC provisioning | — | Implemented |
 | Telemetry hypertable | 003 | Implemented |
 | Event deduplication table | 003 | Implemented |
 | Telemetry quarantine table | 003 | Implemented |
