@@ -11,8 +11,9 @@ The current implementation provides:
 - Duplicate event detection.
 - Transactional telemetry persistence.
 - Latest device-state updates.
+- MQTT connection and QoS 1 subscription.
 
-**Implementation status:** Core validation and database repository implemented. MQTT message consumption and quarantine processing remain planned.
+**Implementation status:** MQTT message processing, acknowledgment, and quarantine remain planned.
 
 ## 2. Package Structure
 
@@ -24,11 +25,14 @@ ingestion/
 │   └── nexuscore_ingestion/
 │       ├── schemas.py
 │       ├── config.py
+│       ├── mqtt_subscriber.py
 │       ├── database.py
 │       └── repositories/
 │           └── telemetry.py
 └── tests/
+    ├── test_mqtt_subscriber.py
     └── test_schemas.py
+```
 
 
 ## 3. Dependencies
@@ -41,8 +45,27 @@ The package uses:
 | Psycopg | PostgreSQL database access |
 | Psycopg Pool | Database connection pooling |
 | python-dotenv | Environment variable loading |
-| Paho MQTT | MQTT client dependency; subscriber not implemented yet |
+| Paho MQTT | MQTT 3.1.1 connection and subscription |
 | pytest | Automated tests |
+
+## 4. MQTT Subscriber
+
+Run `python -m nexuscore_ingestion.mqtt_subscriber` with the ingestion package installed.
+
+| Environment variable | Default |
+|---|---|
+| `MQTT_BROKER_HOST` | `localhost` |
+| `MQTT_BROKER_PORT` | `1883` |
+| `MQTT_TOPIC` | `nexuscore/telemetry` |
+| `MQTT_CLIENT_ID` | `nexuscore-ingestion` |
+| `MQTT_KEEPALIVE` | `60` seconds |
+
+The subscriber requests QoS 1 on every successful connection. It logs confirmation
+when the broker grants QoS 1. Keep the client ID stable across restarts so the
+broker can resume the session. Use a unique ID for each concurrent subscriber.
+
+Manual acknowledgment is enabled. This version leaves incoming QoS 1 messages
+unprocessed and unacknowledged, so the broker may redeliver them on reconnect.
 
 ## 5. Database Configuration and Connection Pool
 
@@ -98,15 +121,13 @@ For a newly processed event with a newer timestamp, the repository:
 - Clears `offline_since`.
 
 Older events can be stored in telemetry but do not overwrite the latest device state.
-Install the package and development dependencies:
-
 
 ## 7. Automated Tests
 
-Schema tests are located in:
+Run the schema tests and mocked MQTT tests without a broker.
 
-```text
-ingestion/tests/test_schemas.py
 ```bash
 cd ingestion
 pip install -e ".[dev]"
+python -m pytest
+```
