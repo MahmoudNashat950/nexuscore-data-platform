@@ -72,7 +72,46 @@ def process_telemetry(payload: bytes) -> ProcessingOutcome:
 
 
 def on_message(client: mqtt.Client, topic: str, message: mqtt.MQTTMessage) -> None:
-    process_telemetry(message.payload)
+    try:
+        outcome = process_telemetry(message.payload)
+    except Exception:
+        logger.exception("Unexpected MQTT processing failure (mid=%d)", message.mid)
+        return
+
+    if message.qos <= 0 or (
+        outcome is not ProcessingOutcome.PERSISTED
+        and outcome is not ProcessingOutcome.DUPLICATE
+    ):
+        return
+
+    try:
+        result = client.ack(message.mid, message.qos)
+    except Exception:
+        logger.exception(
+            "MQTT acknowledgment raised an exception (mid=%d, qos=%d, outcome=%s)",
+            message.mid,
+            message.qos,
+            outcome,
+        )
+        return
+
+    if result != mqtt.MQTT_ERR_SUCCESS:
+        logger.error(
+            "MQTT acknowledgment failed (mid=%d, qos=%d, outcome=%s, rc=%s, %s)",
+            message.mid,
+            message.qos,
+            outcome,
+            result,
+            mqtt.error_string(result),
+        )
+        return
+
+    logger.info(
+        "Paho accepted MQTT acknowledgment (mid=%d, qos=%d, outcome=%s)",
+        message.mid,
+        message.qos,
+        outcome,
+    )
 
 
 def on_connect(

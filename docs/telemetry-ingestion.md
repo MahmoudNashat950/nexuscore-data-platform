@@ -11,9 +11,9 @@ The current implementation provides:
 - Duplicate event detection.
 - Transactional telemetry persistence.
 - Latest device-state updates.
-- MQTT connection, QoS 1 subscription, and telemetry processing.
+- MQTT connection, QoS 1 subscription, telemetry processing, and manual acknowledgment.
 
-**Implementation status:** MQTT acknowledgment and quarantine remain planned.
+**Implementation status:** Durable quarantine remains planned.
 
 ## 2. Package Structure
 
@@ -69,17 +69,23 @@ For each delivery, `on_message` passes the payload bytes to `process_telemetry`.
 It decodes UTF-8, parses JSON, validates with `TelemetryEvent`, and calls
 `save_telemetry` once for a valid event.
 
-| Processing outcome | Meaning |
-|---|---|
-| `PERSISTED` | The repository stored a new event. |
-| `DUPLICATE` | The repository found the event ID already processed. |
-| `INVALID_PAYLOAD` | Decoding, JSON parsing, or schema validation failed. |
-| `PERSISTENCE_ERROR` | The repository raised an exception or returned an unexpected result. |
-| `PROCESSING_ERROR` | An unexpected error occurred before persistence. |
+Database work runs synchronously in the MQTT callback. With `manual_ack=True`,
+the callback waits for `process_telemetry` to return before deciding whether to
+call `client.ack(message.mid, message.qos)`. QoS 0 deliveries are processed
+without acknowledgment.
 
-Manual acknowledgment remains enabled. No outcome sends an acknowledgment,
-so the broker may redeliver even persisted events on reconnect. Database work
-runs synchronously in the MQTT callback.
+| Processing outcome | Meaning | ACK for QoS > 0 |
+|---|---|---|
+| `PERSISTED` | The transaction committed a new event. | Yes |
+| `DUPLICATE` | The repository confirmed the event ID was already processed. | Yes |
+| `INVALID_PAYLOAD` | Decoding, JSON parsing, or schema validation failed. | No |
+| `PERSISTENCE_ERROR` | The repository raised an exception or returned an unexpected result. | No |
+| `PROCESSING_ERROR` | An unexpected error occurred before persistence. | No |
+
+If processing raises an exception, the callback logs it and skips acknowledgment.
+`MQTT_ERR_SUCCESS` means Paho accepted the acknowledgment. The callback logs
+other return codes and exceptions and continues without retrying. If the broker
+redelivers a committed event, the repository identifies it by `event_id`.
 
 ## 5. Database Configuration and Connection Pool
 
