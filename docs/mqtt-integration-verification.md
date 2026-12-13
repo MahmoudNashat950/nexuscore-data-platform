@@ -1,6 +1,10 @@
 # MQTT integration verification command transcript
 
 This is the command record for the [2026-12-13 live verification](telemetry-ingestion.md#9-live-mqtt-verification-on-2026-12-13).
+It records commit `e525f9e`, which allowed an isolated search path. Current
+ingestion requires an initialized `nexuscore.public` schema. Use the
+[current startup instructions](../README.md#start-or-resume-the-local-stack)
+for local deployment.
 The Python files below were temporary files outside the repository. They use
 Python 3.12, Paho MQTT 2.1.0, and the ingestion environment's Psycopg installation.
 

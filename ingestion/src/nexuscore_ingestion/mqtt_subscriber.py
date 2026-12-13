@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from nexuscore_ingestion.config import MQTTSettings
 from nexuscore_ingestion.database import pool
+from nexuscore_ingestion.migrations import require_initialized
 from nexuscore_ingestion.repositories.quarantine import save_quarantine
 from nexuscore_ingestion.repositories.telemetry import save_telemetry
 from nexuscore_ingestion.schemas import TelemetryEvent
@@ -209,6 +210,8 @@ def run_subscriber() -> None:
     config = MQTTSettings()
     client = create_client(config)
     with pool:
+        with pool.connection() as conn:
+            require_initialized(conn)
         client.connect(config.broker_host, config.broker_port, config.keepalive)
         try:
             client.loop_forever()

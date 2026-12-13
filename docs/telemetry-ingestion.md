@@ -24,12 +24,14 @@ ingestion/
 │   └── nexuscore_ingestion/
 │       ├── schemas.py
 │       ├── config.py
+│       ├── migrations.py
 │       ├── mqtt_subscriber.py
 │       ├── database.py
 │       └── repositories/
 │           ├── quarantine.py
 │           └── telemetry.py
 └── tests/
+    ├── test_migrations.py
     ├── test_mqtt_subscriber.py
     ├── test_quarantine.py
     └── test_schemas.py
@@ -51,7 +53,9 @@ The package uses:
 
 ## 4. MQTT Subscriber
 
-Run `python -m nexuscore_ingestion.mqtt_subscriber` with the ingestion package installed.
+Follow the [local startup sequence](../README.md#start-or-resume-the-local-stack).
+After database initialization, start the subscriber from the repository root with
+`ingestion/.venv/bin/python -m nexuscore_ingestion.mqtt_subscriber`.
 
 | Environment variable | Default |
 |---|---|
@@ -65,7 +69,10 @@ The subscriber requests QoS 1 on every successful connection. It logs confirmati
 when the broker grants QoS 1. Keep the client ID stable across restarts so the
 broker can resume the session. Use a unique ID for each concurrent subscriber.
 
-The subscriber opens the database pool before connecting and closes it on exit.
+The subscriber opens the database pool, checks the database and schema, verifies
+the migration ledger, tables, hypertable and trigger, then connects to MQTT.
+Failed checks stop startup. The subscriber never applies migrations and closes
+the pool on exit.
 For each delivery, `on_message` passes the payload bytes to `process_telemetry`.
 It decodes UTF-8, parses JSON, validates with `TelemetryEvent`, and calls
 `save_telemetry` once for a valid event. On a decoding, parsing, or schema
@@ -94,7 +101,9 @@ redelivers a committed event, the repository identifies it by `event_id`.
 
 Database settings are loaded in `config.py` using `python-dotenv`.
 
-The connection string is read from the `DATABASE_URL` environment variable. A development fallback is currently provided in the settings class.
+By default ingestion connects as `nexuscore` to `localhost:5432/nexuscore`
+using `POSTGRES_PASSWORD` from the local environment. An explicit `DATABASE_URL`
+overrides those defaults. The required schema is `public`.
 
 The `database.py` module creates a Psycopg connection pool with:
 
@@ -110,7 +119,8 @@ Available functions:
 | `close_pool()` | Closes the connection pool |
 | `check_database()` | Checks database connectivity using `SELECT 1` |
 
-The development fallback credentials must not be used in production. Production deployments should provide database credentials through secure environment configuration.
+See [database initialization and status](database-design.md#local-database-initialization)
+for setup, migration checks and failure handling.
 
 ## 6. Telemetry Persistence
 
@@ -175,7 +185,7 @@ redelivery after a lost acknowledgment can create another quarantine record.
 
 ## 8. Automated Tests
 
-Run the schema, quarantine repository, and MQTT tests without a broker or database.
+Run the migration, schema, quarantine repository, and MQTT tests without a broker or database.
 
 ```bash
 cd ingestion
@@ -186,8 +196,8 @@ python -m pytest
 ## 9. Live MQTT verification on 2026-12-13
 
 **The live pipeline passed in an isolated schema.** The default `public` schema
-had zero tables before and after the run. A normal subscriber using that
-search path still needs migrations 001–003 applied before it can store messages.
+had zero tables before and after that run. This historical check predates the
+startup requirement for a verified ledger in `nexuscore.public`.
 
 The existing Mosquitto and TimescaleDB containers were running. The broker
 accepted a connection on localhost port 1883. The configured connection on

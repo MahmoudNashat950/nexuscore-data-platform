@@ -42,7 +42,10 @@ def client():
 
 @pytest.fixture
 def mock_pool():
-    with patch.object(mqtt_subscriber, "pool") as pool:
+    with (
+        patch.object(mqtt_subscriber, "pool") as pool,
+        patch.object(mqtt_subscriber, "require_initialized"),
+    ):
         yield pool
 
 
@@ -65,6 +68,20 @@ def test_subscriber_defaults(mock_pool):
     ]
     mock_pool.__enter__.assert_called_once_with()
     mock_pool.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_uninitialized_database_prevents_mqtt_connection(mock_pool):
+    mqtt_subscriber.require_initialized.side_effect = RuntimeError("missing schema")
+    with patch.object(mqtt, "Client", autospec=True) as constructor:
+        with pytest.raises(RuntimeError, match="missing schema"):
+            run_subscriber()
+
+    mqtt_subscriber.require_initialized.assert_called_once_with(
+        mock_pool.connection.return_value.__enter__.return_value
+    )
+    constructor.return_value.connect.assert_not_called()
+    constructor.return_value.loop_forever.assert_not_called()
+    mock_pool.__exit__.assert_called_once()
 
 
 def test_subscriber_uses_environment(monkeypatch, mock_pool):

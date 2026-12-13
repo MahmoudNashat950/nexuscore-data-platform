@@ -4,6 +4,67 @@
 - **Database:** PostgreSQL + TimescaleDB
 **Schema version:** Initial POC — Migrations 001–003
 
+## Local database initialization
+
+Follow the [local setup](../README.md#fresh-local-deployment) once. For a
+fresh or existing Docker volume, run from the repository root with the
+original Compose project and the matching `.env` credentials.
+
+```bash
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d --wait --no-recreate
+docker exec nexuscore-timescaledb pg_isready -h 127.0.0.1 -U nexuscore -d nexuscore
+ingestion/.venv/bin/python -m nexuscore_ingestion.migrations
+```
+
+The image supplies TimescaleDB in `public`. The health check waits for TCP
+readiness on new containers. Existing containers keep their original configuration
+with `--no-recreate`. If PostgreSQL is still starting, wait for `pg_isready`
+to report that it accepts connections before running the initializer.
+Changing `.env` does not rotate the password in an existing volume.
+
+The initializer uses Psycopg and requires a loopback connection on port 5432
+with database `nexuscore` and current schema `public`. It verifies the SQL
+checksums, fixes the transaction search path, and serializes concurrent
+initializers with a PostgreSQL transaction advisory lock.
+
+On an empty schema, the initializer allows the TimescaleDB extension and its
+objects. It creates `public.schema_migrations` and applies the following files
+in order, recording the filename, SHA-256 checksum and application timestamp.
+
+1. `001_create_organization_hierarchy.sql`
+2. `002_create_device_management.sql`
+3. `003_create_telemetry_and_data_quality.sql`
+
+The runner omits the outer transaction lines of 001 and 002 in memory. It
+commits all three scripts and the ledger together after verifying the ten
+project tables, the telemetry hypertable and the enabled device-state trigger.
+The SQL files remain unchanged. Subsequent runs validate the installation
+without replaying SQL or updating ledger rows.
+
+### Inspect migration status
+
+```bash
+docker exec nexuscore-timescaledb psql -X -U nexuscore -d nexuscore \
+  -c "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1" \
+  -c "SELECT filename, sha256, applied_at FROM public.schema_migrations ORDER BY filename" \
+  -c "SELECT hypertable_name FROM timescaledb_information.hypertables WHERE hypertable_schema = 'public'" \
+  -c "SELECT tgname, tgenabled FROM pg_trigger WHERE tgrelid = 'public.devices'::regclass AND NOT tgisinternal"
+```
+
+Expect ten project tables plus the ledger, three ledger rows, hypertable
+`telemetry` and trigger `trg_create_initial_device_state` enabled for inserts.
+Before the first installation the ledger does not exist.
+
+### Failure and recovery
+
+An error stops the command with a nonzero exit status. A failed installation
+rolls back the entire transaction. Fix the reported cause and rerun the same
+command. If object ownership or history is unclear, inspect the target database,
+existing objects and migration provenance before proceeding. The initializer
+does not adopt pre-existing tables, backfill a partial ledger or repair drift.
+The subscriber checks the target, ledger and required objects independently
+before connecting to Mosquitto.
+
 ## 1. Overview
 
 NexusCore uses PostgreSQL with TimescaleDB to manage smart-building metadata, device state, telemetry, data quality, and alerts.
