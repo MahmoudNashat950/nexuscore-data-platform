@@ -11,9 +11,9 @@ The current implementation provides:
 - Duplicate event detection.
 - Transactional telemetry persistence.
 - Latest device-state updates.
-- MQTT connection and QoS 1 subscription.
+- MQTT connection, QoS 1 subscription, and telemetry processing.
 
-**Implementation status:** MQTT message processing, acknowledgment, and quarantine remain planned.
+**Implementation status:** MQTT acknowledgment and quarantine remain planned.
 
 ## 2. Package Structure
 
@@ -64,8 +64,22 @@ The subscriber requests QoS 1 on every successful connection. It logs confirmati
 when the broker grants QoS 1. Keep the client ID stable across restarts so the
 broker can resume the session. Use a unique ID for each concurrent subscriber.
 
-Manual acknowledgment is enabled. This version leaves incoming QoS 1 messages
-unprocessed and unacknowledged, so the broker may redeliver them on reconnect.
+The subscriber opens the database pool before connecting and closes it on exit.
+For each delivery, `on_message` passes the payload bytes to `process_telemetry`.
+It decodes UTF-8, parses JSON, validates with `TelemetryEvent`, and calls
+`save_telemetry` once for a valid event.
+
+| Processing outcome | Meaning |
+|---|---|
+| `PERSISTED` | The repository stored a new event. |
+| `DUPLICATE` | The repository found the event ID already processed. |
+| `INVALID_PAYLOAD` | Decoding, JSON parsing, or schema validation failed. |
+| `PERSISTENCE_ERROR` | The repository raised an exception or returned an unexpected result. |
+| `PROCESSING_ERROR` | An unexpected error occurred before persistence. |
+
+Manual acknowledgment remains enabled. No outcome sends an acknowledgment,
+so the broker may redeliver even persisted events on reconnect. Database work
+runs synchronously in the MQTT callback.
 
 ## 5. Database Configuration and Connection Pool
 
@@ -124,7 +138,7 @@ Older events can be stored in telemetry but do not overwrite the latest device s
 
 ## 7. Automated Tests
 
-Run the schema tests and mocked MQTT tests without a broker.
+Run the schema and MQTT tests without a broker or database.
 
 ```bash
 cd ingestion

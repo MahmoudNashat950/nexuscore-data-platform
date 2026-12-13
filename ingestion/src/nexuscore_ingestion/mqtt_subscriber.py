@@ -1,12 +1,78 @@
+import json
 import logging
+import math
+from enum import StrEnum
 
 import paho.mqtt.client as mqtt
+from pydantic import ValidationError
 
 from nexuscore_ingestion.config import MQTTSettings
+from nexuscore_ingestion.database import pool
+from nexuscore_ingestion.repositories.telemetry import save_telemetry
+from nexuscore_ingestion.schemas import TelemetryEvent
 
 
 logger = logging.getLogger(__name__)
 QOS = 1
+
+
+class ProcessingOutcome(StrEnum):
+    PERSISTED = "persisted"
+    DUPLICATE = "duplicate"
+    INVALID_PAYLOAD = "invalid_payload"
+    PERSISTENCE_ERROR = "persistence_error"
+    PROCESSING_ERROR = "processing_error"
+
+
+def _parse_json_float(value: str) -> float:
+    # Python's JSON decoder accepts NaN and infinities, but JSONB rejects them.
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON number")
+    return number
+
+
+def process_telemetry(payload: bytes) -> ProcessingOutcome:
+    """Validate and persist one payload independently of MQTT delivery."""
+    try:
+        data = json.loads(
+            payload.decode("utf-8"),
+            parse_constant=_parse_json_float,
+            parse_float=_parse_json_float,
+        )
+        event = TelemetryEvent.model_validate(data)
+    except UnicodeDecodeError:
+        logger.warning("Rejected telemetry payload with invalid UTF-8")
+        return ProcessingOutcome.INVALID_PAYLOAD
+    except ValidationError as exc:
+        logger.warning("Telemetry validation failed (%d errors)", exc.error_count())
+        return ProcessingOutcome.INVALID_PAYLOAD
+    except (ValueError, RecursionError):
+        logger.warning("Rejected invalid or excessively nested telemetry JSON")
+        return ProcessingOutcome.INVALID_PAYLOAD
+    except Exception:
+        logger.exception("Unexpected error processing telemetry payload")
+        return ProcessingOutcome.PROCESSING_ERROR
+
+    try:
+        stored = save_telemetry(event)
+    except Exception:
+        logger.exception("Failed to persist telemetry event %s", event.event_id)
+        return ProcessingOutcome.PERSISTENCE_ERROR
+
+    if stored is True:
+        logger.info("Persisted telemetry event %s", event.event_id)
+        return ProcessingOutcome.PERSISTED
+    if stored is False:
+        logger.info("Duplicate telemetry event %s", event.event_id)
+        return ProcessingOutcome.DUPLICATE
+
+    logger.error("Unexpected repository result for telemetry event %s", event.event_id)
+    return ProcessingOutcome.PERSISTENCE_ERROR
+
+
+def on_message(client: mqtt.Client, topic: str, message: mqtt.MQTTMessage) -> None:
+    process_telemetry(message.payload)
 
 
 def on_connect(
@@ -61,17 +127,19 @@ def create_client(config: MQTTSettings) -> mqtt.Client:
     )
     client.on_connect = on_connect
     client.on_subscribe = on_subscribe
+    client.on_message = on_message
     return client
 
 
 def run_subscriber() -> None:
     config = MQTTSettings()
     client = create_client(config)
-    client.connect(config.broker_host, config.broker_port, config.keepalive)
-    try:
-        client.loop_forever()
-    finally:
-        client.disconnect()
+    with pool:
+        client.connect(config.broker_host, config.broker_port, config.keepalive)
+        try:
+            client.loop_forever()
+        finally:
+            client.disconnect()
 
 
 if __name__ == "__main__":
