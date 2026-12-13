@@ -121,9 +121,10 @@ Reruns preserve operational fields such as connectivity and last measurements.
 
 ### POC device inventory
 
-Run this query against `nexuscore` to list the 100 POC devices. The future
-simulator should read the stored `device_id`, `tenant_id`, `site_id` and
-`device_type` from this result. Device codes are human-readable labels.
+Run this query against `nexuscore` to list the 100 POC devices. The
+[simulator](simulator.md) reads the stored `device_id`, `tenant_id`, `site_id`
+and `device_type` for active devices at the POC site. Device codes are
+human-readable labels.
 
 ```sql
 SELECT d.device_id, d.device_code, d.device_type, d.tenant_id, d.site_id,

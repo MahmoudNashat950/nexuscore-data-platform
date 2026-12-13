@@ -28,7 +28,7 @@ realistic smart-building telemetry.
 - [x] PostgreSQL + TimescaleDB setup
 - [x] Database schema
 - [x] POC building and device provisioning
-- [ ] Device simulator
+- [x] Device simulator
 - [ ] Telemetry ingestion
 - [ ] Backend APIs
 - [ ] Live dashboard
@@ -85,4 +85,12 @@ lights and 20 HVAC devices.
 Rerun the same command to verify existing records and add missing ones.
 Conflicts abort the transaction. Existing UUIDs and device states are preserved.
 The [inventory query](docs/database-design.md#poc-device-inventory) lists the
-database UUIDs, codes and room assignments for the future simulator.
+database UUIDs, codes and room assignments.
+
+### Simulate telemetry
+
+With the subscriber running and the POC provisioned, open a second terminal
+at the repository root and run `ingestion/.venv/bin/python -m simulator`.
+The default workload spreads 100 messages across 10 seconds. Press Ctrl+C to
+stop. See the [simulator guide](docs/simulator.md) for smaller runs, seeded
+measurements and database verification.
