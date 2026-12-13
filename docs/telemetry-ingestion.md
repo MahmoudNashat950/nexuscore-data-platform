@@ -182,3 +182,59 @@ cd ingestion
 pip install -e ".[dev]"
 python -m pytest
 ```
+
+## 9. Live MQTT verification on 2026-12-13
+
+**The live pipeline passed in an isolated schema.** The default `public` schema
+had zero tables before and after the run. A normal subscriber using that
+search path still needs migrations 001–003 applied before it can store messages.
+
+The existing Mosquitto and TimescaleDB containers were running. The broker
+accepted a connection on localhost port 1883. The configured connection on
+port 5432 reached `nexuscore` on PostgreSQL 17.6 with TimescaleDB 2.23.0.
+The run used the unchanged migration files in `nc_verify_57d85526f26248a3`,
+a schema created just for this check. It contained all ten tables, the
+`telemetry` hypertable, and the enabled device-state trigger.
+
+A real Paho publisher sent non-retained QoS 1 deliveries through Mosquitto on
+`nexuscore/telemetry`. The subscriber from `e525f9e` received a QoS 1 grant.
+It used the test schema name as its persistent client ID. The test device
+used that same code and the trigger created its initial offline state.
+
+### Results
+
+Counts are committed rows visible from a separate read-only connection at
+entry to Paho's `Client.ack`, in the order telemetry, deduplication, quarantine.
+
+| Subscriber MID | Delivery | Counts | Result |
+|---|---|---|---|
+| 1 | Valid environmental reading | 1, 1, 0 | Persisted, ACK accepted |
+| 2 | Same event ID and payload | 1, 1, 0 | Duplicate, ACK accepted |
+| 3 | Malformed JSON | 1, 1, 1 | JSON error at character 36, bytes recovered, ACK accepted |
+| 4 | String temperature | 1, 1, 2 | Measurement validation error, JSON and UUIDs matched, ACK accepted |
+| 5 | Invalid UTF-8 | 1, 1, 3 | Decode error at byte 26, bytes recovered, ACK accepted |
+| 6 | Malformed JSON during a test-table lock | 1, 1, 3 after timeout | Insert timed out, no ACK call |
+| 6 | Same delivery after reconnect, DUP set | 1, 1, 4 | JSON error at character 0, bytes recovered, ACK accepted |
+
+The event ID was `4ee0e056-fb31-4418-a586-2129bf670704` and the device ID was
+`44f769c7-a47f-4a24-8ed3-26384523b0d2`. The joined query returned one row.
+The device was online, sequence number was 1, and the telemetry, deduplication
+and state timestamps matched `2026-12-13T03:13:41.277008+00:00`. Both
+measurement columns matched `{"temperature":23.75,"humidity":48}` after the
+initial publish and replay. All four rejection reasons were populated.
+
+A Python profiling hook observed the actual subscriber without replacing
+its callbacks, repository, or ACK method. A separate connection checked
+visibility before Paho sent each ACK. The subscriber logged successful
+Paho return codes. Resuming the persistent session after the lock timeout
+redelivered only MID 6. A final resume produced no pending deliveries before
+unsubscribe. This checks subscriber-side ACK ordering and broker redelivery.
+There was no packet capture, broker restart, or live telemetry-write failure test.
+
+Both subscriber processes exited on Ctrl+C. The test MQTT session was cleared.
+Cleanup checked the device and per-table counts, then removed only the isolated
+objects in one transaction using `RESTRICT`. Verification returned no test
+schema, zero test hypertables, and zero public tables. Both services stayed up.
+
+See the [command transcript](mqtt-integration-verification.md) for the setup,
+subscriber invocation, publisher, SQL assertions, failure test, and cleanup.
