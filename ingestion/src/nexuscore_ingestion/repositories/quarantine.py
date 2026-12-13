@@ -54,6 +54,26 @@ def _check_jsonb_text(value: object) -> None:
             _check_jsonb_text(item)
 
 
+def _base64_data(value: object) -> str | None:
+    """Recognize only the reserved top-level shape, including an empty data string."""
+    if (
+        isinstance(value, dict)
+        and value.keys() == {"encoding", "data"}
+        and value["encoding"] == "base64"
+        and isinstance(value["data"], str)
+    ):
+        return value["data"]
+    return None
+
+
+def decode_quarantine_payload(stored: object) -> object:
+    """Unwrap a parsed JSONB value once. Recovered bytes are always terminal."""
+    encoded = _base64_data(stored)
+    if encoded is None:
+        return stored
+    return base64.b64decode(encoded, validate=True)
+
+
 def save_quarantine(payload: bytes, rejection_reason: str) -> bool:
     """Return True only after the rejected delivery has been committed."""
     raw = bytes(payload)
@@ -63,6 +83,9 @@ def save_quarantine(payload: bytes, rejection_reason: str) -> bool:
         data = json.loads(original, parse_constant=_reject_constant)
         if "\\u" in original:
             _check_jsonb_text(data)
+        # Escape literal wrappers using the full original bytes, never their data.
+        if _base64_data(data) is not None:
+            original = None
     except (ValueError, RecursionError):
         original = None
 

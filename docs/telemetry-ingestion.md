@@ -169,13 +169,25 @@ for investigation without inserting them into telemetry or updating device state
 | `rejection_reason` | Decode offset, JSON error, numeric or nesting issue, or Pydantic validation details |
 | `preserve_until` | SQL NULL |
 
-The repository passes valid JSON text directly to PostgreSQL. JSONB preserves
+The repository passes ordinary JSON text directly to PostgreSQL. JSONB preserves
 the value, including JSON `null`, but normalizes formatting and duplicate keys.
 Malformed JSON, invalid UTF-8, and nonstandard constants such as `NaN` use a
 JSONB object containing the Base64 encoding of the complete original bytes.
 The same fallback covers excessive nesting, escaped NULs, and unpaired surrogates.
 For example, a single byte `0xff` is stored as `{"encoding":"base64","data":"/w=="}`.
-Decode the `data` field with standard Base64 to recover the bytes.
+
+The repository reserves top-level objects with exactly two keys, `encoding`
+equal to `"base64"` and `data` containing any string, including an empty one.
+When an incoming message itself matches this shape, the repository wraps its
+complete original bytes. Nested objects and objects with extra keys remain
+ordinary JSON.
+
+Pass the parsed `original_payload` to `decode_quarantine_payload()`. It returns
+ordinary JSON values unchanged and decodes a reserved wrapper **exactly once**.
+The resulting bytes are the original MQTT message, even if they look like
+another wrapper. Never decode them recursively. For rows stored before this
+correction, a literal wrapper and an encoded payload may be indistinguishable
+without an independent copy of the message.
 
 The subscriber acknowledges a rejected QoS 1 delivery only after the insert
 returns a row and the transaction commits. If insertion or commit fails, it

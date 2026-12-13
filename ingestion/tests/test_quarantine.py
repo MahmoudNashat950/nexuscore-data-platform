@@ -88,12 +88,82 @@ def test_bytes_unsuitable_for_jsonb_round_trip(conn, payload):
     wrapper = json.loads(encoded)
     assert wrapper["encoding"] == "base64"
     assert base64.b64decode(wrapper["data"], validate=True) == payload
+    assert quarantine.decode_quarantine_payload(wrapper) == payload
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b'{"encoding":"base64","data":"not base64!"}',
+        b'{"encoding":"base64","data":""}',
+        b' { "data": "/w==", "encoding": "base64" }\n',
+        br'{"enc\u006fding":"base\u00364","data":"YQ=="}',
+    ],
+)
+def test_literal_wrapper_preserves_original_wire_bytes(conn, payload):
+    assert quarantine.save_quarantine(payload, "Rejected") is True
+    conn.execute.assert_called_once()
+    stored = json.loads(conn.execute.call_args.args[1][2])
+    assert stored == {"encoding": "base64", "data": base64.b64encode(payload).decode()}
+    assert quarantine.decode_quarantine_payload(stored) == payload
+
+
+def test_nested_wrapper_is_decoded_exactly_once(conn):
+    inner = b'{"encoding":"base64","data":"/w=="}'
+    payload = json.dumps(
+        {"encoding": "base64", "data": base64.b64encode(inner).decode()}
+    ).encode()
+    quarantine.save_quarantine(payload, "Rejected")
+    stored = json.loads(conn.execute.call_args.args[1][2])
+    with patch.object(base64, "b64decode", wraps=base64.b64decode) as decode:
+        assert quarantine.decode_quarantine_payload(stored) == payload
+    decode.assert_called_once_with(stored["data"], validate=True)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"encoding": "base64", "data": "/w==", "extra": 1},
+        {"encoding": "base64", "data": None},
+        {"encoding": "base64"},
+        {"encoding": "Base64", "data": "/w=="},
+        {"nested": {"encoding": "base64", "data": "/w=="}},
+        [{"encoding": "base64", "data": "/w=="}],
+    ],
+)
+def test_non_reserved_json_stays_on_normal_path(conn, value):
+    original = json.dumps(value)
+    quarantine.save_quarantine(original.encode(), "Rejected")
+    conn.execute.assert_called_once()
+    assert conn.execute.call_args.args[1][2] == original
+    assert quarantine.decode_quarantine_payload(value) == value
 
 
 def diagnostic(code):
     result = Mock()
     result.fetchone.return_value = (code,)
     return result
+
+
+def test_numeric_fallback_and_its_literal_wrapper_remain_distinct(conn):
+    # The two deliveries produced identical JSONB and rejection metadata in Commit 10.
+    first = b'{"encoding":0e-999999,"data":"abc"}'
+    second = json.dumps(
+        {"encoding": "base64", "data": base64.b64encode(first).decode()}
+    ).encode()
+    conn.execute.side_effect = [
+        errors.NumericValueOutOfRange(), diagnostic("22003"), DEFAULT, DEFAULT
+    ]
+    assert quarantine.save_quarantine(first, "Rejected") is True
+    assert quarantine.save_quarantine(second, "Rejected") is True
+
+    _, _, fallback, literal = conn.execute.call_args_list
+    stored_first = json.loads(fallback.args[1][2])
+    stored_second = json.loads(literal.args[1][2])
+    assert stored_first == json.loads(second)
+    assert stored_first != stored_second
+    assert quarantine.decode_quarantine_payload(stored_first) == first
+    assert quarantine.decode_quarantine_payload(stored_second) == second
 
 
 @pytest.mark.parametrize(

@@ -442,6 +442,30 @@ def test_invalid_delivery_commits_before_ack(
     ]
 
 
+@pytest.mark.parametrize("commit_fails", [False, True])
+def test_literal_wrapper_ack_waits_for_commit(
+    client, message, quarantine_conn, save, commit_fails
+):
+    message.payload = b'{"encoding":"base64","data":"/w=="}'
+    commit = quarantine_conn.transaction.return_value.__exit__
+    if commit_fails:
+        commit.side_effect = OperationalError("commit failed")
+    order = Mock()
+    order.attach_mock(commit, "commit")
+    order.attach_mock(client.ack, "ack")
+
+    client.on_message(client, client.user_data_get(), message)
+
+    save.assert_not_called()
+    quarantine_conn.execute.assert_called_once()
+    stored = json.loads(quarantine_conn.execute.call_args.args[1][2])
+    assert quarantine_repository.decode_quarantine_payload(stored) == message.payload
+    if commit_fails:
+        assert order.mock_calls == [call.commit(None, None, None)]
+    else:
+        assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
+
+
 @pytest.mark.parametrize("failure", [None, "fallback", "commit"])
 def test_jsonb_fallback_ack_requires_outer_commit(
     client, message, quarantine_conn, save, failure
