@@ -224,6 +224,9 @@ def test_invalid_payload(payload, reason, save, quarantine, caplog):
     "changes",
     [
         {"device_type": "unsupported"},
+        {"sequence_number": 2**63},
+        {"sequence_number": True},
+        {"sequence_number": "1"},
         {"measurements": {"voltage": 220}},
         {"measurements": {"temperature": "hot"}},
         {"measurements": {"temperature": True}},
@@ -237,12 +240,39 @@ def test_schema_rejection(telemetry, changes, save, quarantine):
     assert next(iter(changes)) in quarantine.call_args.args[1]
 
 
-@pytest.mark.parametrize("number", [b"NaN", b"Infinity", b"1e999"])
-def test_non_finite_measurement(telemetry, number, save, quarantine):
+@pytest.mark.parametrize("mode", ["co\x00ol", "\ud800"])
+def test_invalid_hvac_string_reaches_quarantine(telemetry, mode, save, quarantine):
+    telemetry.update(device_type="hvac", measurements={"mode": mode})
+    payload = json.dumps(telemetry).encode()
+    assert process_telemetry(payload) is ProcessingOutcome.QUARANTINED
+    save.assert_not_called()
+    quarantine.assert_called_once_with(payload, ANY)
+    assert "measurements" in quarantine.call_args.args[1]
+
+
+@pytest.mark.parametrize(
+    "number",
+    [b"NaN", b"Infinity", b"-Infinity", b"1e999", b"-1e999", b"1e-999", b"-0.1E-999"],
+)
+def test_invalid_numeric_measurement(telemetry, number, save, quarantine):
     payload = json.dumps(telemetry).encode().replace(b"25.5", number)
     assert process_telemetry(payload) is ProcessingOutcome.QUARANTINED
     quarantine.assert_called_once_with(payload, ANY)
     save.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "number, expected",
+    [(b"0.0", 0.0), (b"-0.00E-999", -0.0), (b"5e-324", 5e-324), (b"1e308", 1e308)],
+)
+def test_finite_float_measurement(telemetry, number, expected, save, quarantine):
+    payload = json.dumps(telemetry).encode().replace(b"25.5", number)
+    save.return_value = True
+    assert process_telemetry(payload) is ProcessingOutcome.PERSISTED
+    temperature = save.call_args.args[0].measurements["temperature"]
+    assert isinstance(temperature, float)
+    assert temperature == expected
+    quarantine.assert_not_called()
 
 
 @pytest.mark.parametrize(

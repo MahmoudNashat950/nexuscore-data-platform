@@ -32,6 +32,11 @@ def _parse_json_float(value: str) -> float:
     number = float(value)
     if not math.isfinite(number):
         raise ValueError("Non-finite JSON number")
+    if number == 0.0:
+        # Only the significand matters here. For example, 0e-999 is exactly zero.
+        significand = value.lower().partition("e")[0]
+        if any(digit in "123456789" for digit in significand):
+            raise ValueError("JSON number underflowed to zero")
     return number
 
 

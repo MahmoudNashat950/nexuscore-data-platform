@@ -1,10 +1,13 @@
-
+import math
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+
+# JSONB numbers use PostgreSQL NUMERIC, which permits this many integral digits.
+JSONB_MAX_INTEGER_DIGITS = 131_072
 
 DEVICE_TYPES = {
     "environmental_sensor",
@@ -60,7 +63,7 @@ class TelemetryEvent(BaseModel):
     tenant_id: str
     site_id: str
     timestamp: datetime
-    sequence_number: int = Field(ge=1)
+    sequence_number: int = Field(strict=True, ge=1, le=9_223_372_036_854_775_807)
     device_type: str
     measurements: dict[str, Any]
 
@@ -130,5 +133,20 @@ class TelemetryEvent(BaseModel):
                     f"Invalid type for '{field}'. Expected {expected_type}, "
                     f"got {type(field_value).__name__}"
                 )
+
+            if isinstance(field_value, float) and not math.isfinite(field_value):
+                raise ValueError(f"Non-finite measurement '{field}'")
+            if type(field_value) is int:
+                if len(str(abs(field_value))) > JSONB_MAX_INTEGER_DIGITS:
+                    raise ValueError(f"Measurement '{field}' exceeds JSONB numeric range")
+            if isinstance(field_value, str):
+                if "\x00" in field_value:
+                    raise ValueError(f"Measurement '{field}' contains NUL")
+                try:
+                    field_value.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(
+                        f"Measurement '{field}' contains a surrogate"
+                    ) from exc
 
         return value
