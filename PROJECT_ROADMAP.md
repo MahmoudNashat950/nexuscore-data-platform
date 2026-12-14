@@ -75,7 +75,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 24 | ANA-001–002: historical and latest readings | DONE (design only) | Existing storage; define timestamps/units/result bounds | `docs/analytics-readings-design.md` specifies `[start_time, end_time)` bounded ordered queries, `(timestamp, event_id)` pagination, tenant isolation, computed freshness semantics (`never_seen`/`fresh`/`stale`), implicit POC units, test plan, and no unapproved API exposure; implementation awaits separate approval |
 | 25 | ANA-003–010: location, energy, occupancy, environment, HVAC and downtime analytics | PROPOSED | Metric definitions, relevant identity/monitoring; simulator-only work can be isolated | Room dedup rules, coverage/missing data, meter resets, units and reproducible metrics |
 | 26 | API-001–007: analytical API | BLOCKED | API ownership, authorization and metric contract agreement | Read-only endpoints, bounded queries, scope isolation, documented schemas, test clients; FastAPI is a candidate not mandatory |
-| 27 | AI-001: AI objective and evaluation plan | READY (design only) | Academic/team approval for final model | Select one defensible use case, dataset, baseline, metrics and temporal evaluation; synthetic limits explicit |
+| 27 | AI-001: AI objective and evaluation plan | DONE (design only) | Academic/team approval for final model | `docs/ai-objective-and-evaluation-plan.md` selects short-horizon energy forecasting (primary) vs contextual anomaly detection (alternative), excludes predictive maintenance without fault data, defines dataset/anti-leakage, baselines, metrics, chronological evaluation, synthetic limits, and `DEC-AI-01`–`08` gates |
 | 28 | AI-002–003 / SIM-012: dataset and feature engineering | PROPOSED | Approved AI objective, data generation/evaluation plan | Reproducible dataset versions, realistic anomalies or temporal variation, leakage prevention, repeatable fixtures |
 | 29 | AI-004/005,008–010 / QA-013 / API-008: selected model and inference | BLOCKED | Approved use case (anomaly detection OR energy forecasting initially), dataset and API contract if needed | Baseline comparison, held-out evaluation, model version/provenance, reproducible inference, documented limitations |
 | 30 | UI-001–007 / OPS-008: visualization and application integration | BLOCKED | Dashboard ownership, approved API/authorization; model only for AI views | Live vs stale, history, meaningful charts, scope protection; no duplication of Software Team frontend |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 27: AI-001 — AI objective and evaluation plan (design only) |
-| State | READY (design only; Order 24 complete) |
-| Expected HEAD | `0200ba3d6a7c07fa73ebcaac8b25495f39b4a846` (prior to Order 24 commit) |
+| Active task | None — all currently eligible READY tasks completed; awaiting approvals/runtime |
+| State | BLOCKED / WAITING_FOR_DECISIONS (all READY items processed cleanly) |
+| Expected HEAD | `f049aaf416e5c02e320da2564b17ff55987a2001` (prior to Order 27 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/analytics-readings-design.md` and `PROJECT_ROADMAP.md` staged for Order 24 commit |
+| Working tree | `docs/ai-objective-and-evaluation-plan.md` and `PROJECT_ROADMAP.md` staged for Order 27 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 27 (`AI-001`: AI objective and evaluation plan, design only) |
+| Next task | Owner decisions (`DEC-DE-01`–`09`, `DEC-SW-*`, `DEC-AI-*`), `QA-008` disposable PostgreSQL runtime, or `GATE-PR` push authorization |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | DEC-DE-01–06, DEC-DE-09, DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic (`DEC-AI-*`) and Software Team (`DEC-SW-*`) decisions |
+| Known blocker | All remaining queue items are `BLOCKED` or `PROPOSED` awaiting owner/Software Team/academic approvals, push authorization, or Docker/TimescaleDB runtime (`QA-008`) |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -319,9 +319,27 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; verified against `001`–`003` SQL migrations, `telemetry.py`, and `simulator/telemetry.py`. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 24 acceptance criteria without exposing APIs.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): f049aaf416e5c02e320da2564b17ff55987a2001 (recorded in Order 27 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: DEC-DE-05, DEC-DE-06, DEC-DE-09, DEC-SW-07, and separate approval before implementing simulator-backed queries or APIs.
 Next eligible task: Order 27 (AI-001) — AI objective and evaluation plan (design only).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:43:00+02:00
+Task ID and status: Order 27 (AI-001) — DONE (design only)
+Base HEAD / branch: f049aaf416e5c02e320da2564b17ff55987a2001 / feature/mqtt-subscriber
+Scope and acceptance criteria: Select one defensible AI use case, define dataset/anti-leakage rules, baselines, metrics, temporal evaluation protocol, and explicit synthetic data limitations.
+Changed files / actual diff:
+- docs/ai-objective-and-evaluation-plan.md (new design doc)
+- PROJECT_ROADMAP.md (recorded `f049aaf` SHA and Order 27 completion)
+Tests (commands, results, limitations):
+- Design-only step; verified simulator signal characteristics in `simulator/telemetry.py`. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 27 criteria without fabricating rubrics or assuming model approvals.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: All remaining items in queue are BLOCKED or PROPOSED pending owner/Software Team/academic approvals (`DEC-DE-*`, `DEC-SW-*`, `DEC-AI-*`), `QA-008` Docker/PostgreSQL availability, or `GATE-PR` push authorization.
+Next eligible task: None currently unblocked.
 Push or merge performed: NO
 ```
