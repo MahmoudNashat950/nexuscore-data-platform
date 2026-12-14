@@ -54,7 +54,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 03 | DEV-002: Python tests in GitHub Actions | DONE | Corrective review passes; preserve existing CI | Added `python-tests` job to `.github/workflows/ci.yml` (Python 3.12, `--constraint ingestion/requirements.txt --editable "./ingestion[dev]"`, isolated `pytest` on `ingestion/tests simulator/tests`); preserved existing whitespace and Compose checks; validated locally (204 passed, `pip check`, `git diff --check`); remote CI execution pending authorized push |
 | 04 | REL-006: subscription readiness and QoS enforcement | BLOCKED (design complete) | ING-002; coordinate with HIGH-01 design; no competing recovery logic | Design recorded in `docs/mqtt-recovery-design.md` §3 (`subscription_ready` invariant, QoS 0 downgrade rejection, reconnect reset, test cases); implementation BLOCKED on `DEC-DE-01` / Order 02 to avoid competing reconnect logic |
 | 05 | REL-007: unexpected topic disposition | PROPOSED | Explicit safe disposition policy, persistent subscription semantics | Unexpected topics cannot be silently processed as telemetry or cause uncontrolled retry; tests for obsolete subscriptions |
-| 06 | DQ-007 / ING-010: unknown-device policy | READY (design only) | Agree permanent disposition before implementation | Distinguish unknown device from transient FK/DB error; durable quarantine or approved bounded reconciliation, no ACK before durability, no endless retry |
+| 06 | DQ-007 / ING-010: unknown-device policy | DONE (design only) | Agree permanent disposition before implementation | `docs/unknown-device-policy.md` distinguishes `ForeignKeyViolation` (`23503` on device FKs) from transient DB errors, defines Option A (durable quarantine, recommended) vs Option B (bounded reconciliation), enforces no-ACK-before-durability and HIGH-01 compatibility; Order 07 remains BLOCKED pending `DEC-DE-02` |
 | 07 | DQ-007 / ING-010: unknown-device implementation | BLOCKED | Approved policy; recovery design compatibility | Real FK and transient failure tests; correct error classification, durable disposition, ACK order |
 | 08 | ING-011: tenant/site and device ownership validation | PROPOSED | Canonical reference semantics, approval of rejection policy | Mismatched registered scope cannot persist or be ACKed without approved durable disposition; test cross-scope attempts |
 | 09 | DQ-011: duplicate JSON-key loss gap (new tracking ID) | READY (design only after review) | Decide duplicate-key policy and raw-byte retention semantics | Identify duplicates before normalization; document distinction between byte preservation and semantic JSONB; approved tests and policy before implementation |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 06: DQ-007 / ING-010 — unknown-device policy (design only) |
-| State | READY (design only; REL-006 design complete, implementation blocked on DEC-DE-01) |
-| Expected HEAD | `5d8eed7b74e0e739e5434c7982ee371f5631bfac` (prior to REL-006 design commit) |
+| Active task | Order 09: DQ-011 — duplicate JSON-key loss gap (design only) |
+| State | READY (design only; Order 06 complete, Order 07 blocked on DEC-DE-02) |
+| Expected HEAD | `7b279e632126c662f5c136c26fd4687cb7cbcf96` (prior to Order 06 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/mqtt-recovery-design.md` and `PROJECT_ROADMAP.md` staged for REL-006 design commit |
+| Working tree | `docs/unknown-device-policy.md` and `PROJECT_ROADMAP.md` staged for Order 06 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 06 (DQ-007 / ING-010) — unknown-device policy (design only) |
+| Next task | Order 09 (DQ-011) — duplicate JSON-key loss gap (design only) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | Specific HIGH-01 recovery design approval (DEC-DE-01); remote CI run pending push; academic and Software Team decisions |
+| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device policy), remote CI run pending push, academic and Software Team decisions |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -207,9 +207,27 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; no runtime code changed. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — verified against `mqtt_subscriber.py` (`on_connect`, `on_subscribe`) and Order 04 criteria.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 7b279e632126c662f5c136c26fd4687cb7cbcf96 (recorded in Order 06 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: DEC-DE-01 / Order 02 approval (single reconnect owner and QoS-downgrade retry-vs-exit policy) before REL-006 implementation.
 Next eligible task: Order 06 (DQ-007 / ING-010) — unknown-device policy (design only).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:24:00+02:00
+Task ID and status: Order 06 (DQ-007 / ING-010) — DONE (design only; Order 07 remains BLOCKED)
+Base HEAD / branch: 7b279e632126c662f5c136c26fd4687cb7cbcf96 / feature/mqtt-subscriber
+Scope and acceptance criteria: Design unknown-device policy distinguishing unknown device from transient FK/DB error, covering durable quarantine vs bounded reconciliation, no ACK before durability, and no endless retry.
+Changed files / actual diff:
+- docs/unknown-device-policy.md (new design doc)
+- PROJECT_ROADMAP.md (recorded `7b279e6` SHA and Order 06 completion)
+Tests (commands, results, limitations):
+- Design-only step; verified FK constraint names in migration 003 and error flow in `telemetry.py` / `mqtt_subscriber.py`. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — meets all Order 06 design criteria; Order 07 stays BLOCKED pending DEC-DE-02.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: DEC-DE-02 approval (Option A immediate quarantine vs Option B bounded reconciliation, plus disabled/retired status handling) before Order 07 implementation.
+Next eligible task: Order 09 (DQ-011) — duplicate JSON-key loss gap (design only).
 Push or merge performed: NO
 ```
