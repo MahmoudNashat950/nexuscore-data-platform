@@ -72,7 +72,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 21 | OPS-004, DQ-008, ANA-011: ingestion health and data-quality metrics | PROPOSED | Defined counters/denominators; recovery outcomes | Observe processing, rejections, duplicates, lag and recovery state; test counter consistency |
 | 22 | DB-013–015: retention | BLOCKED | Approved raw/dedup/quarantine windows, replay policy, migration design | Retention respects late arrivals, dedup replay window and quarantine preservation holds; disposable DB tests only |
 | 23 | DB-016 / OPS-006–007: alerts | PROPOSED | Approved alert scope/lifecycle and migrations | Scoped severity, dedup, acknowledgement and resolution; no external notifications without approval |
-| 24 | ANA-001–002: historical and latest readings | READY (design only; simulator queries may be approved separately) | Existing storage; define timestamps/units/result bounds | Time-bounded ordered queries and freshness semantics; fixtures and query tests; no unapproved API exposure |
+| 24 | ANA-001–002: historical and latest readings | DONE (design only) | Existing storage; define timestamps/units/result bounds | `docs/analytics-readings-design.md` specifies `[start_time, end_time)` bounded ordered queries, `(timestamp, event_id)` pagination, tenant isolation, computed freshness semantics (`never_seen`/`fresh`/`stale`), implicit POC units, test plan, and no unapproved API exposure; implementation awaits separate approval |
 | 25 | ANA-003–010: location, energy, occupancy, environment, HVAC and downtime analytics | PROPOSED | Metric definitions, relevant identity/monitoring; simulator-only work can be isolated | Room dedup rules, coverage/missing data, meter resets, units and reproducible metrics |
 | 26 | API-001–007: analytical API | BLOCKED | API ownership, authorization and metric contract agreement | Read-only endpoints, bounded queries, scope isolation, documented schemas, test clients; FastAPI is a candidate not mandatory |
 | 27 | AI-001: AI objective and evaluation plan | READY (design only) | Academic/team approval for final model | Select one defensible use case, dataset, baseline, metrics and temporal evaluation; synthetic limits explicit |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 24: ANA-001–002 — historical and latest readings (design only) |
-| State | READY (design only; Order 16 complete) |
-| Expected HEAD | `c1a83996324d1b7a479c23eab15a23e665864e80` (prior to Order 16 commit) |
+| Active task | Order 27: AI-001 — AI objective and evaluation plan (design only) |
+| State | READY (design only; Order 24 complete) |
+| Expected HEAD | `0200ba3d6a7c07fa73ebcaac8b25495f39b4a846` (prior to Order 24 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/incremental-migrations-design.md` and `PROJECT_ROADMAP.md` staged for Order 16 commit |
+| Working tree | `docs/analytics-readings-design.md` and `PROJECT_ROADMAP.md` staged for Order 24 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 24 (`ANA-001–002` design only), then Order 27 (`AI-001` design only) |
+| Next task | Order 27 (`AI-001`: AI objective and evaluation plan, design only) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DEC-DE-03 (migration design), DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic and Software Team decisions (`DEC-SW-*`) |
+| Known blocker | DEC-DE-01–06, DEC-DE-09, DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic (`DEC-AI-*`) and Software Team (`DEC-SW-*`) decisions |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -301,9 +301,27 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; verified against `ingestion/src/nexuscore_ingestion/migrations.py`. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 16 acceptance criteria.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 0200ba3d6a7c07fa73ebcaac8b25495f39b4a846 (recorded in Order 24 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: DEC-DE-03 approval and integrated baseline (`GATE-PR`) before implementing `004+` migrations.
 Next eligible task: Order 24 (ANA-001–002) — historical and latest readings (design only).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:40:00+02:00
+Task ID and status: Order 24 (ANA-001–002) — DONE (design only)
+Base HEAD / branch: 0200ba3d6a7c07fa73ebcaac8b25495f39b4a846 / feature/mqtt-subscriber
+Scope and acceptance criteria: Design time-bounded historical and latest device reading queries with timestamps, units, result bounds, freshness semantics, test fixtures/plan, and zero unapproved API exposure.
+Changed files / actual diff:
+- docs/analytics-readings-design.md (new design doc)
+- PROJECT_ROADMAP.md (recorded `0200ba3` SHA and Order 24 completion)
+Tests (commands, results, limitations):
+- Design-only step; verified against `001`–`003` SQL migrations, `telemetry.py`, and `simulator/telemetry.py`. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 24 acceptance criteria without exposing APIs.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: DEC-DE-05, DEC-DE-06, DEC-DE-09, DEC-SW-07, and separate approval before implementing simulator-backed queries or APIs.
+Next eligible task: Order 27 (AI-001) — AI objective and evaluation plan (design only).
 Push or merge performed: NO
 ```
