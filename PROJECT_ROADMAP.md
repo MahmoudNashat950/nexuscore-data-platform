@@ -1,10 +1,67 @@
 # NexusCore — Executable Project Roadmap
 
-**Revision:** 2026-12-14 / v1.0 (proposed execution baseline)
+**Revision:** 2026-12-14 / v2.0 (proposed owner-activation amendment)
 **Repository:** `MahmoudNashat950/nexuscore-data-platform`
 **Local path:** `/home/mahmoud_nashaat/projects/nexuscore`
 **Source:** Project Feature Discovery and Roadmap Baseline, 2026-12-14, and Project Context & Continuation Handoff.
 **Scope:** Data Engineering first, AI Engineering second. Agent Bridge work is deferred.
+
+## V2 activation and implementation-first amendment
+
+**Status: OWNER-ACTIVATED (2026-12-14T06:46:07+02:00).** Owner explicitly approved and activated the scoped internal DE decisions in D1 (`DEC-DE-01`–`07`, `DEC-DE-09`, `REL-006`, `REL-007`, `DQ-011`, `ING-010–011`, `ANA-001–002`). This amendment supersedes conflicting V1 internal approval gates; all safety restrictions, external agreements (`DEC-SW-*`), final academic/AI approvals (`DEC-AI-*`), retention activation, alerts (`DEC-DE-08`), publication (`DEC-DE-10`), and remote-write restrictions remain binding. Historical log entries below are immutable records of previous sessions.
+
+### Current handoff (reported, verify before edits)
+
+- Branch `feature/mqtt-subscriber`; latest reported HEAD `adeba36ed83a2a3a4ccee086c9994a20311e2d36`; clean working tree; 204 isolated tests passed in 1.52s. The ZIP contains documentation, not the current source tree or Git objects. Verify these claims locally, without remote writes. Ten local commits after `e0ca9ce` were reported; remote PR #11 last reported at `c57f116` (13 local commits beyond that reported remote tip, subject to verification). GATE-REV PASS WITH NOTES is reported by the isolated reviewer, not re-executed by this document author.
+- Reconcile the stale V1 baseline and checkpoint, including the Order 27 commit, before development. Preserve all past entries and unrelated work. The supplied replacement roadmap is an expected owner change; inspect its diff and record it in the first scoped local commit or a separate documentation commit. Never overwrite a newer checkpoint blindly.
+- Design sources: `docs/mqtt-recovery-design.md`, `docs/unknown-device-policy.md`, `docs/duplicate-json-keys-design.md`, `docs/incremental-migrations-design.md`, `docs/identity-contract-design.md`, `docs/analytics-readings-design.md`, `docs/ai-objective-and-evaluation-plan.md`. Review against actual source and installed dependency versions. No repeat discovery or design-only cycles unless a concrete implementation blocker requires it.
+
+### D1. Internal engineering decisions proposed for batch activation
+
+These choices apply only to the existing DE POC and disposable test environment, not the Software Team or production deployment. Record the exact approval in the ledger and update affected design docs. Routine implementation details within these bounds may be decided by the agent; document material deviations, do not ask for routine feedback.
+
+| Decision | Activated policy and limits |
+|---|---|
+| DEC-DE-01 / REL-006 | One application-owned MQTT reconnect supervisor, stable client ID, persistent session, disable Paho automatic reconnect, per-connection failure latch, readiness only with valid matching QoS 1 SUBACK. Transient failures retry indefinitely with interruptible exponential jitter (nominal base 1s, cap 60s); fatal configuration/auth/schema errors and granted QoS 0 fail closed with nonzero exit, no endless retry. Unexpected loss of previously established session: CRITICAL incident, stop nonzero; do not silently continue or reset session. In-process continuity marker only for this increment; disclose cross-restart limitation. Candidate configurable timeouts: connect 5s, pool acquisition 5s, lock 2s, statement 5s, MQTT connect/CONNACK/SUBACK 10s or less than keepalive. Verify actual bounded behavior; these individual values do not guarantee a total transaction deadline. No unsupported durability guarantee. |
+| REL-007 | Unexpected/obsolete topics must never enter valid telemetry persistence; durably quarantine exact payload bytes with bounded diagnostic reason, then ACK only if QoS 1 and confirmed durable; failure follows recovery. Do not silently unsubscribe/delete broker sessions or claim MQTT transport authenticity. QoS 0 incoming data cannot be recovered; expose policy violation and do not claim QoS 1 guarantees. |
+| DEC-DE-02 / ING-010–011 | Option A for existing provisioned POC: durably quarantine confirmed unknown, disabled, retired, or registered-scope-mismatched devices. Recheck against authoritative DE registry transactionally (including device type consistency if verified by contract); canonicalize UUID scope from existing schema, reject invalid/mismatched identities without inventing external IDs. Do not classify generic FK/DB failures as domain rejections. No ACK before durable quarantine. Revisit bounded reconciliation only if later operational metadata sync requires it. |
+| DQ-011 | Option A + Q1: reject duplicate JSON object keys at any depth, preserve exact original bytes through existing reserved Base64 wrapper, NULL both metadata UUID columns on duplicate-key payloads; do not use last-key-wins or a secondary ambiguous extractor. Use shared detection before normalization and catch specific error before generic ValueError. |
+| DEC-DE-03 | Approve migration-runner capability only: immutable 001–003, checksummed ordered prefix, additive future scripts, all pending scripts + ledger rows in one transaction under transaction-scoped advisory lock, rollback atomically. No actual 004+ domain schema without separately eligible feature and approved content. No nontransactional DDL or live upgrade. Use test-only fixtures for future migration simulation. Existing integrated baseline gate for applying real new schema remains. |
+| DEC-DE-04 | Keep 90-day raw/dedup and 30-day quarantine as design targets only. No automated deletion or retention activation until replay horizon, capacity, holds, late arrivals and isolated tests are verified and separately approved. |
+| DEC-DE-05 | POC read-only freshness: default 30s for 10s publish cadence, configurable positive threshold; never_seen/fresh/stale with explicit event-time reference; future timestamp must be flagged as clock anomaly/unknown, not fresh. Preserve receipt time semantics as implemented; do not mislabel last_seen_at as last receipt of every packet. No operational driver status inference or persisted offline scheduler until approved semantics. |
+| DEC-DE-06 | Ratify simulator units only after checking source: W, V, A, cumulative kWh, Celsius, percent RH, boolean occupancy/status, percent brightness/fan where source supports them. Air-quality quantity remains simulator-specific/unknown until established (not assert ppm). No real-device conversion or new arbitrary range rejection. |
+| DEC-DE-07 | Existing POC target ~10 events/s; performance verification only in isolated runtime with documented duration and loss accounting. No production SLA. |
+| DEC-DE-09 / ANA-001–002 | Approve internal read-only Python historical/latest query implementation against DE POC only. Tenant scope mandatory, actual schema joins verified, timezone-aware half-open interval, max 90-day query window, page default 100/max 1000, stable keyset pagination bound to filters, parameterized SQL and read-only transaction with timeout. No public API or access to live operational data. API ownership/auth still pending. |
+
+DEC-DE-08 alerts, DEC-DE-10 publication, actual retention activation, actual 004+ domain schema changes, all DEC-SW-* and final DEC-AI-* remain unapproved. AI forecasting is a recommended candidate (15-minute meter power forecast), not a final approved target; do not train models or synthesize new datasets under this amendment alone. Correct the AI design's decision-ID mapping against the discovery ledger if needed: AI-01 mandatory model, 02 count, 03 synthetic acceptance, 04 use case, 05 metrics, 06 live inference, 07 technologies/deliverables, 08 deadline/capacity. Do not manufacture agreement.
+
+### D2. Implementation acceptance rules and active execution queue
+
+After activation use the following queue as the actionable overlay to the original 00–31 registry. Complete one acceptance unit at a time; do not stop for routine feedback. Design-only completion is never implementation completion. Local implementation may be committed with passing focused + full unit tests and review while integration is unavailable, but label it **IMPLEMENTED / INTEGRATION_PENDING**, not DONE. A failed integration test is a defect, not a reason to defer a failing acceptance criterion. Coding dependencies may proceed on reviewed local implementation only when the later feature's local testing does not require a live runtime; full reliability acceptance and GATE-PR never bypass live evidence. If an independent review is a required gate and not available, record REVIEW_REQUIRED, do not claim acceptance. Use focused subagent review of actual diff, not repeated full project discovery.
+
+| Sequence | Acceptance unit | Readiness after activation | Required evidence / boundaries |
+|---|---|---|---|
+| V2-00 | Reconcile HEAD, status and roadmap | DONE | Verified `adeba36ed83a2a3a4ccee086c9994a20311e2d36`, 13 local commits ahead of `c57f116`, 204 baseline tests passed in 1.53s, only owner-supplied `PROJECT_ROADMAP.md` modified; V2 activation recorded |
+| V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | IN_PROGRESS | No success/duplicate before outer transaction commit + pool/connection context completion and no known closure; propagate commit/rollback/context errors; no ACK on uncertain outcome. Test both insert and duplicate, failure at context exit and closed connection. Preserve latest state and dedup. |
+| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | After V2-01 local review | Single reconnect owner and generation latch; bound connection, CONNACK, SUBACK and SQL/pool operations; verify stop event/backoff and ACK stages; separate transient vs fatal. Explicitly handle retained QoS 1 deliveries arriving before a new SUBACK (do not drop them, do not deadlock readiness; process under verified retained subscription policy or recover safely with bounded buffering/replay). No QoS 0 downgrade. Test stale callbacks, ACK failures, unexpected disconnect, duplicate/uncertain outcomes, session loss, timeout and shutdown. Paho pool internal recovery is not a competing MQTT reconnect owner. Network/commit uncertainty cannot be proven by conn.closed alone. |
+| V2-03 | DQ-011 duplicate keys (Order 09 implementation) | READY independently if V2-02 blocked | Nested/escaped duplicates, arrays, conflicting IDs, NULL metadata, exact decode once, existing wrappers/normal JSON unchanged, invalid UTF-8/numeric/nesting regressions, no ACK before durable quarantine. Add explicit tests for previously noted scalar and invalid legacy Base64 behavior without changing legacy contract. |
+| V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | After V2-01 and reviewed compatible recovery implementation | Typed domain outcome with transactional registry validation; avoid TOCTOU on lifecycle/scope checks; inspect actual FK constraints and lock/transaction semantics. Do not use an ambiguous error as proof; failed lookup stays unresolved. Test inactive, mismatch, duplicate identity conflicts, real FK and concurrent changes; quarantine failure enters recovery, no ACK. If duplicate policy conflicts with existing event_id contract, do not silently change dedup semantics; record distinct blocker. |
+| V2-05 | REL-007 unexpected topics (Order 05) | After reviewed recovery + quarantine handling | Exact bytes, no valid-path telemetry, no ACK on failure, obsolete subscription fixtures, no destructive broker changes. |
+| V2-06 | QA-008 disposable DB capability (Order 10) | Runtime diagnostics READY; live tests conditional | Check WSL distro/context and Docker CLI/socket availability read-only. If missing, record exact blocker and owner-side fix; do not install Docker, enable services, elevate, change permissions or connect to existing DB. If available, use explicit isolated disposable project/DB, unique ports and volumes, verify target before every DB test. No existing volumes/containers touched. Real commit, FK, quarantine, rollback, dedup, cross-tenant and migration tests. |
+| V2-07 | QA-009–011 (Orders 11/12) | After relevant implementation + verified isolated runtime | Real broker + DB failure injection, session loss, ACK interruption, retry, retained redelivery, E2E and bounded 100-device workload with exact revision, counts and caveats. Never treat mocked tests as live proof. |
+| V2-08 | DB-012 runner (Order 16 implementation) | After reviewed local recovery + registry/duplicate fixes; real DB acceptance requires V2-06 | Runner-only changes and test fixtures; immutable baseline, checksum/ordering, atomic rollback, advisory-lock concurrency, fresh/upgrade/idempotency tests. No new production schema script or live migration. Actual schema evolution still gated by GATE-PR and approved content. |
+| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | After reviewed V2-04 scope validation; live acceptance requires V2-06 | Read-only queries against existing schema; actual hierarchy joins (do not assume columns exist), tenant isolation including optional filters, deterministic ordering and cursor validation, stale/never-seen/future timestamp, bounded query, correct units and late data semantics. No external API or schema changes. |
+| V2-10 | DEV-003 incremental documentation / QA status | As part of each feature | Record source changes, test evidence, independent or self-review, live limitations, Git and next task. DEV-002 local CI implemented; remote CI not verified. |
+
+At every iteration choose the first eligible task, or another independent READY task if blocked. When runtime unavailable, continue independent local coding/testing; do not spin on the missing runtime. No extra framework, no repeated design documents just to consume capacity. Stop safely when no eligible work remains or capacity is exhausted. All other queue items remain at their original external/academic/deployment/retention/approval gates. No remote publication even when all local work passes.
+
+### D3. Review cautions from document inspection
+
+- Recovery design: `client.ack()` success is Paho handoff, not proof of PUBACK broker receipt; verify retained session behavior with actual broker. A `return` inside Python `with` does run context exit before returning, but both new and duplicate outcomes need post-commit checks; do not incorrectly describe Python semantics. Timeout budgets need connection/probe/loop/transaction bounds and shutdown behavior, not just SQL statement timeout. No unconditional promise that all pending deliveries survive broker storage loss or queue limits.
+- Unknown-device design: quarantine receives original bytes, but normal JSONB storage does not preserve every byte; use explicit raw wrapper for duplicate or unexpected-topic evidence as approved. Preserve exact bytes where required, avoid misclassifying FK errors; define duplicate event scope conflicts rather than assuming all equal IDs denote identical input.
+- Migration design: atomic pending batch resolves transaction-scoped lock lifetime ambiguity. Verify schema ledger ordering and actual transaction nesting. No modification to migrations 001–003.
+- Analytics design: check actual schema and simulator units; future timestamps and old last_seen_at semantics require explicit handling. Tenant filtering is not API authorization. Multi-room metrics await agreed attribution.
+- AI: chronological splits, causal features, meter resets, same-window baselines, and synthetic limitations are sound. Verify available signals before claiming relationships or physical realism; no guaranteed model outperformance, no academic approval inferred.
 
 ## 0. Instructions for Codex — read before every execution session
 
@@ -15,7 +72,7 @@ The owner wants continuous, sequential, feature-by-feature development, not a ne
 - Never modify the Software Team repository, operational database, schema, credentials or backend. Use approved read-only interfaces or synthetic fixtures; no contact with live services without explicit authorization. Local disposable test services may be used only after verifying isolation, ports, volumes, credentials and target database. Never run destructive migrations or cleanup against existing data.
 - Do not install or develop the Agent Bridge, configure MCP, use paid services, or introduce optional infrastructure without approval. Do not expose secrets or include them in logs, tests, commits or output.
 - One feature (or explicitly documented tightly coupled acceptance unit) at a time. Work on eligible features continuously while tool/session capacity permits. No artificial feature-count cap, but never evade usage limits. Stop on an unsafe state, unavailable necessary dependency, genuine approval gate or exhausted session capacity. If one feature is blocked, record why and choose the next independent eligible feature; never bypass dependencies.
-- Distinguish verified facts, proposed requirements and unresolved decisions. This roadmap does not approve the specific HIGH-01 architecture, a new AI model, a new cross-team contract, or academic requirements. Do not invent approvals or operational identifiers. Do not expand the scope merely to keep working.
+- Distinguish verified facts, proposed requirements and unresolved decisions. Only explicit owner activation of V2 approves the limited internal DE policies in D1. No new AI model, cross-team contract, or academic requirements are approved. Do not invent approvals or operational identifiers. Do not expand the scope merely to keep working.
 - Read existing code, tests and docs first; reuse functioning implementations. Keep changes small, minimal and reviewable. Preserve existing migrations 001–003 and legacy simulator behavior. Do not recreate completed features.
 - Use an isolated reviewer agent/session if supported for independent read-only review of changes. If unavailable, perform and label a self-review; never claim it is independent. Where independent approval is an explicit gate, mark REVIEW_REQUIRED and do not pass that gate without it.
 
@@ -29,9 +86,9 @@ The owner wants continuous, sequential, feature-by-feature development, not a ne
 6. Move to the next READY feature without asking for routine approval. At a genuine gate, record the decision required and proceed only with independent eligible work. Do not mark features accepted if their acceptance criteria are unmet.
 7. Before a known session/usage cutoff, persist the checkpoint and unfinished work state. An abrupt limit may prevent final updates; on restart inspect the actual diff and Git history and reconcile, rather than trusting the last checkpoint blindly. Never commit incomplete work as completed merely to checkpoint it.
 
-**Statuses:** DONE (verified acceptance), IMPLEMENTED (existing source, not necessarily full acceptance), READY, IN_PROGRESS, REVIEW_REQUIRED, BLOCKED, PROPOSED, DEFERRED, EXTERNAL. No overall percentage until required scope is agreed.
+**Statuses:** DONE (verified acceptance), DESIGN_DONE (design only), IMPLEMENTED / INTEGRATION_PENDING (local source and tests verified, live acceptance outstanding), READY, IN_PROGRESS, REVIEW_REQUIRED, BLOCKED, PROPOSED, DEFERRED, EXTERNAL. No overall percentage until required scope is agreed.
 
-## 1. Current verified/reported baseline — reconcile locally
+## 1. Historical V1 baseline — preserved for traceability; V2 handoff above is newer
 
 - Branch `feature/mqtt-subscriber`; expected HEAD `e0ca9ce5d0aa7c4f35e3770ba1ba7eb3bc39f006`; parent `353477b9ff9f543c743c305ae476cd34577f258d`.
 - `develop` reported at `05bed28ee777a1f2f39f93a8e4c180148cbae9b7`. PR #11 targets `develop`; published head `c57f116ccb7ae91b65c6f0ac5688e7c40a8bce21`. Three corrective commits local only: `dcc0729`, `353477b`, `e0ca9ce`. No push/merge authorized. Discovery reported clean tree; verify again. Local `main` was behind GitHub; no synchronization authorized.
@@ -42,7 +99,7 @@ The owner wants continuous, sequential, feature-by-feature development, not a ne
 - Existing source groups: INF-001–006; DB-001–011; SIM-001–011; ING-001–009 (ING-005 local); DQ-001–006 (DQ-004/005 local); OPS-001; QA-001–007 (QA-007 historical only); DEV-001. Status IMPLEMENTED, not blanket DONE.
 - No tracked analytics, API, dashboard or AI implementation was found. CI runs whitespace and Compose validation only. No current production deployment established.
 
-## 2. Execution queue — ordered by readiness and dependency
+## 2. Original feature registry — historical V1 state; use V2 overlay after activation
 
 The following queue is a proposed engineering plan, not a university-approved scope. The owner has requested autonomous feature-by-feature development; routine implementation within settled DE scope is eligible, but the specific approval gates below remain binding. Design-only tasks can be completed without external approvals; implementation that depends on them cannot.
 
@@ -83,7 +140,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 
 Other discovered candidates remain PROPOSED or DEFERRED, not implicitly approved: SIM-013 (Entity simulation), DQ-009–010 (quarantine replay, semantic validation), ANA-012–013 (continuous aggregates, automation analytics), AI-006–007,011 (predictive maintenance, occupancy prediction, monitoring/retraining), DEV-004 (deployment workflow), EXT-001–006 (Kafka, Spark, Prometheus, Grafana, Azure, model management), POT-001–007 (export, reports, backfill, backup, notifications, hardware-in-loop, catalog). SW-001–023 are external observations/dependencies, never implementation assignments for this repo. Agent Bridge, Airflow, Kubernetes and other unneeded infrastructure remain deferred.
 
-## 3. Scope and decisions ledger
+## 3. Historical V1 scope and decisions ledger — D1 supersedes only explicitly activated decisions
 
 - **Confirmed:** DE owns independent analytical storage, telemetry ingestion, quality and simulator; Software Team owns operational Devices, Entities, rooms, authentication, drivers, commands and automation. Preserve operational UUIDs. No Software Team writes. No push/merge without explicit approval. No bridge work now. One feature at a time, routine continuation permitted.
 - **Pending DE:** DEC-DE-01 HIGH-01 design; 02 unknown-device disposition; 03 incremental migration requirements; 04 retention/replay; 05 offline thresholds; 06 units/domain validation; 07 sustained performance; 08 alerts scope; 09 standalone API; 10 publication/integration approvals.
@@ -105,17 +162,18 @@ This command is from discovery; inspect individual tests for external-service si
 
 ## 5. Checkpoint — update continuously
 
-| Field | Initial value |
+| Field | Current reported value — verify locally |
 |---|---|
-| Active task | None — all currently eligible READY tasks completed; awaiting approvals/runtime |
-| State | BLOCKED / WAITING_FOR_DECISIONS (all READY items processed cleanly) |
-| Expected HEAD | `f049aaf416e5c02e320da2564b17ff55987a2001` (prior to Order 27 commit) |
+| Active task | V2-01: REL-008 confirmed transaction outcomes (`telemetry.py` / `quarantine.py`) |
+| State | IN_PROGRESS (V2-00 complete; V2 activated by owner) |
+| Expected HEAD | `adeba36ed83a2a3a4ccee086c9994a20311e2d36` (prior to V2-00 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/ai-objective-and-evaluation-plan.md` and `PROJECT_ROADMAP.md` staged for Order 27 commit |
-| Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Owner decisions (`DEC-DE-01`–`09`, `DEC-SW-*`, `DEC-AI-*`), `QA-008` disposable PostgreSQL runtime, or `GATE-PR` push authorization |
+| Working tree | Owner-supplied `PROJECT_ROADMAP.md` updated with V2-00 activation and reconciliation |
+| Last regression | 204 passed in 1.53s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
+| Last review | GATE-REV PASS WITH NOTES; review notes retained in historical log |
+| Next task | V2-01 (`REL-008` confirmed transaction outcomes), then V2-02 (`HIGH-01` / `REL-006`) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | All remaining queue items are `BLOCKED` or `PROPOSED` awaiting owner/Software Team/academic approvals, push authorization, or Docker/TimescaleDB runtime (`QA-008`) |
+| Known blocker | QA-008 runtime missing in last session (to be re-diagnosed in V2-06). External/academic decisions remain pending. |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -337,9 +395,31 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; verified simulator signal characteristics in `simulator/telemetry.py`. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 27 criteria without fabricating rubrics or assuming model approvals.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): adeba36ed83a2a3a4ccee086c9994a20311e2d36 (recorded in V2-00 reconciliation).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: All remaining items in queue are BLOCKED or PROPOSED pending owner/Software Team/academic approvals (`DEC-DE-*`, `DEC-SW-*`, `DEC-AI-*`), `QA-008` Docker/PostgreSQL availability, or `GATE-PR` push authorization.
 Next eligible task: None currently unblocked.
+Push or merge performed: NO
+```
+
+## V2 handoff entry (document review, not repository verification)
+
+2026-12-14 — Roadmap and seven new engineering design files reviewed from owner-supplied archive. V2 proposes a bounded internal DE decision batch and implementation overlay; no approval inferred, no local repository inspected or modified, no source tests rerun, no push or merge performed. Reported final HEAD and clean state reconciled in checkpoint pending local confirmation. Activate only by explicit owner instruction.
+
+```text
+Date/time (with timezone): 2026-12-14T06:47:00+02:00
+Task ID and status: V2-00 — DONE (V2 owner activation recorded; V2-01 IN_PROGRESS)
+Base HEAD / branch: adeba36ed83a2a3a4ccee086c9994a20311e2d36 / feature/mqtt-subscriber
+Scope and acceptance criteria: Reconcile actual Git HEAD, 13 local commits ahead of origin/feature/mqtt-subscriber (c57f116), working tree (only owner-supplied V2 PROJECT_ROADMAP.md modified), and 204-test baseline; record owner V2 activation of D1/D2.
+Changed files / actual diff:
+- PROJECT_ROADMAP.md (owner V2 amendment + V2-00 reconciliation and activation record)
+Tests (commands, results, limitations):
+- git rev-list --count c57f116ccb7ae91b65c6f0ac5688e7c40a8bce21..HEAD -> 13 local commits.
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 204 passed in 1.53s (mocked DB/MQTT).
+Reviewer (independent or self-review) and verdict: Self-review — exact Git state, diff, and baseline verified locally.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: None for V2-01; external DEC-SW-*, DEC-AI-*, DEC-DE-08/10, and GATE-PR remain out of scope.
+Next eligible task: V2-01 (REL-008 confirmed transaction outcomes).
 Push or merge performed: NO
 ```
