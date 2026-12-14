@@ -58,10 +58,10 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 07 | DQ-007 / ING-010: unknown-device implementation | BLOCKED | Approved policy; recovery design compatibility | Real FK and transient failure tests; correct error classification, durable disposition, ACK order |
 | 08 | ING-011: tenant/site and device ownership validation | PROPOSED | Canonical reference semantics, approval of rejection policy | Mismatched registered scope cannot persist or be ACKed without approved durable disposition; test cross-scope attempts |
 | 09 | DQ-011: duplicate JSON-key loss gap (new tracking ID) | DONE (design only) | Decide duplicate-key policy and raw-byte retention semantics | `docs/duplicate-json-keys-design.md` defines pre-normalization `object_pairs_hook` detection (`DuplicateJsonKeyError`), semantic JSONB vs Base64 byte-preservation trade-offs, policy decisions, and test plan; implementation awaits policy approval |
-| 10 | QA-008: isolated real PostgreSQL integration suite | READY after GATE-REV | Verified disposable DB; no live DB access | Real constraints, rollback, commit confirmation, dedup and quarantine tested; no shared data writes |
+| 10 | QA-008: isolated real PostgreSQL integration suite | BLOCKED | Verified disposable DB; no live DB access | Blocked in current environment: no Docker, `psql`, or disposable PostgreSQL/TimescaleDB runtime available in WSL2 session (`docker`/`psql` not found) |
 | 11 | QA-009–010: MQTT failure injection and E2E | BLOCKED | HIGH-01 implementation, isolated broker/DB | Database outage/recovery, replay, session loss, duplicate, ACK interruption and simulator flow tested at exact revision |
 | 12 | QA-011: sustained workload | PROPOSED | QA-010; approve duration/targets | 100-device ~10 events/s baseline, throughput/latency/resource and loss accounting; no unsupported production claim |
-| 13 | DEV-003: reconcile technical docs | READY after GATE-REV | Verified source and test evidence; scope only to completed features | README and docs match actual code, tests, setup, limitations and retention status |
+| 13 | DEV-003: reconcile technical docs | DONE | Verified source and test evidence; scope only to completed features | Reconciled `README.md`, `docs/telemetry-ingestion.md`, and `docs/database-design.md` with actual code, `provision.py`/`migrations.py`, placeholder dirs, isolated 204-test suite, pending recovery/retention status, and numeric normalization note |
 | 14 | GATE-PR: integrated baseline | BLOCKED | Required PR #11 corrections and tests accepted; explicit owner authorization | Review local/remote diff and CI evidence; propose publish and merge separately; do not execute without authorization |
 | 15 | INT-001,003–005,008–009: identity contract | READY (design only) | Software Team agreement for final contract | Distinguish Device vs Entity, many-to-many Room association, separate connectivity/freshness, no fabricated IDs, legacy data compatible |
 | 16 | DB-012: incremental DE migrations | READY (design only) | Preserve 001–003; approved evolution design; integrated baseline before implementation | Existing and fresh installations, migration ledger/checksums, transactional rollback and schema compatibility, isolated DB tests |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 10 / 13: QA-008 blocker check and DEV-003 technical docs reconciliation |
-| State | READY (DEV-003) / verifying QA-008 DB availability |
-| Expected HEAD | `2de49a4f5c04c2f1690e3f274a5b64b0e2d45052` (prior to Order 09 commit) |
+| Active task | Order 15: INT-001,003–005,008–009 — identity contract (design only) |
+| State | READY (design only; DEV-003 complete, QA-008 blocked on missing DB runtime) |
+| Expected HEAD | `cd72126ffdf1b9024ef4b55236f50346ae91e6ad` (prior to DEV-003 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/duplicate-json-keys-design.md` and `PROJECT_ROADMAP.md` staged for Order 09 commit |
+| Working tree | `README.md`, `docs/telemetry-ingestion.md`, `docs/database-design.md`, and `PROJECT_ROADMAP.md` staged for DEV-003 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 10 (`QA-008` check) and Order 13 (`DEV-003`: reconcile technical docs) |
+| Next task | Order 15 (`INT-001,003–005,008–009` design only), then Orders 16, 24, 27 (design only) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DQ-011 policy approval, remote CI run pending push, academic and Software Team decisions |
+| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic and Software Team decisions |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -243,9 +243,31 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; verified `mqtt_subscriber.py` and `quarantine.py` JSON decoding paths. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — satisfies all Order 09 acceptance criteria.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): cd72126ffdf1b9024ef4b55236f50346ae91e6ad (recorded in DEV-003 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: Owner approval of DQ-011 duplicate-key rejection, Base64 fallback retention, and metadata extraction rules prior to implementation.
 Next eligible task: Order 10 (`QA-008` blocker check) and Order 13 (`DEV-003`: reconcile technical docs).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:31:00+02:00
+Task ID and status: Order 10 (QA-008) — BLOCKED; Order 13 (DEV-003) — DONE
+Base HEAD / branch: cd72126ffdf1b9024ef4b55236f50346ae91e6ad / feature/mqtt-subscriber
+Scope and acceptance criteria: Verify QA-008 disposable PostgreSQL availability; reconcile README and technical docs with actual code, tests, setup, limitations, and retention status.
+Changed files / actual diff:
+- README.md (clarified planned directories, ingestion POC vs recovery status, isolated test command, limitations/retention status)
+- docs/telemetry-ingestion.md (added provision.py and test_provision.py, updated Automated Tests command and scope, added numeric normalization note)
+- docs/database-design.md (added migrations.py, updated mocked test counts to 204 total / 24 schema tests, updated Planned list, fixed heading typo)
+- PROJECT_ROADMAP.md (recorded `cd72126` SHA, QA-008 environment block, and DEV-003 completion)
+Tests (commands, results, limitations):
+- Verified test counts via `pytest --collect-only -q`: 178 ingestion (14 migrations, 72 mqtt_subscriber, 13 provision, 55 quarantine, 24 schemas) + 26 simulator (14 publisher, 12 telemetry) = 204 total.
+- Checked Docker/PostgreSQL runtime availability (`docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres` all absent -> QA-008 blocked).
+- git diff --check -> clean (to be verified on staged commit).
+Reviewer (independent or self-review) and verdict: Self-review — verified all claims and counts directly against repository files and pytest collection.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: QA-008 blocked on disposable PostgreSQL/Docker availability in session.
+Next eligible task: Order 15 (INT-001,003–005,008–009) — identity contract (design only).
 Push or merge performed: NO
 ```

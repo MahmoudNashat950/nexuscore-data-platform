@@ -14,25 +14,24 @@ realistic smart-building telemetry.
 
 ## Architecture
 
-- Python — Device simulation and data ingestion
-- MQTT / Mosquitto — Device messaging
-- PostgreSQL + TimescaleDB — Telemetry storage
-- FastAPI — Backend APIs
-- React + Vite — Monitoring dashboard
-- Docker Compose — Local infrastructure
+- Python — Device simulation, provisioning, and telemetry ingestion (`simulator/`, `ingestion/`)
+- MQTT / Mosquitto — Device messaging (Docker Compose)
+- PostgreSQL + TimescaleDB — Telemetry, metadata, and quarantine storage (Docker Compose)
+- Docker Compose — Local infrastructure (`infrastructure/docker-compose.yml`)
+- Planned (placeholder directories, not yet implemented) — Analytics (`analytics/`), Backend APIs (`backend/`), Dashboard (`dashboard/`), and AI (`ai/`)
 
 ## Current Progress
 
 - [x] Docker and WSL2 environment
 - [x] MQTT broker setup
 - [x] PostgreSQL + TimescaleDB setup
-- [x] Database schema
+- [x] Database schema (migrations 001–003 and local migration runner)
 - [x] POC building and device provisioning
 - [x] Device simulator
-- [ ] Telemetry ingestion
+- [x] Telemetry ingestion (POC validation, persistence, deduplication, quarantine, and manual QoS 1 ACK; automatic recovery and ownership checks pending)
 - [ ] Backend APIs
 - [ ] Live dashboard
-- [ ] Testing and monitoring
+- [ ] Data retention, live integration tests, and monitoring
 
 ## Getting Started
 
@@ -94,3 +93,19 @@ at the repository root and run `ingestion/.venv/bin/python -m simulator`.
 The default workload spreads 100 messages across 10 seconds. Press Ctrl+C to
 stop. See the [simulator guide](docs/simulator.md) for smaller runs, seeded
 measurements and database verification.
+
+### Automated Tests and Limitations
+
+Run the isolated unit test suite (204 mocked tests across `ingestion/tests` and
+`simulator/tests`) from the repository root without a running broker or database:
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
+  ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir \
+  ingestion/tests simulator/tests
+```
+
+Current limitations:
+- Automatic MQTT/database failure recovery (`HIGH-01`), unknown-device disposition, and tenant/site ownership checks are pending approval/implementation (see [recovery design](docs/mqtt-recovery-design.md) and [unknown-device policy](docs/unknown-device-policy.md)).
+- Automatic data-retention policies for `telemetry`, `event_deduplication`, and `telemetry_quarantine` are design targets only and are not yet implemented.
+- Automated Python tests mock PostgreSQL and MQTT; an isolated real-PostgreSQL integration suite (`QA-008`) remains pending.

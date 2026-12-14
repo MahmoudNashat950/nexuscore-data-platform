@@ -470,7 +470,8 @@ If database persistence fails, do not send the application-level acknowledgment.
 | Organization hierarchy | 001 | Implemented |
 | Device management | 002 | Implemented |
 | Automatic device-state creation | 002 | Implemented |
-| Deterministic POC provisioning | — | Implemented |
+| Local migration runner (`migrations.py`) | 001–003 | Implemented |
+| Deterministic POC provisioning (`provision.py`) | — | Implemented |
 | Telemetry hypertable | 003 | Implemented |
 | Event deduplication table | 003 | Implemented |
 | Telemetry quarantine table | 003 | Implemented |
@@ -478,19 +479,20 @@ If database persistence fails, do not send the application-level acknowledgment.
 | Database connection pool | — | Implemented |
 | Telemetry persistence repository | — | Implemented |
 | MQTT subscriber and manual acknowledgment after persistence, deduplication, or quarantine | — | Implemented |
-| Invalid telemetry quarantine repository | — | Implemented |
-| Schema validation tests | — | 7 tests passing |
+| Invalid telemetry quarantine repository (including Base64 fallback and disambiguation) | — | Implemented |
+| Mocked unit tests (`ingestion/tests` + `simulator/tests`) | — | 204 tests passing (24 schema tests; mocked DB/MQTT) |
 
 ### Planned / Not Yet Implemented
 
 - Alerts database table.
-- Database-backed device and tenant/site validation.
+- Database-backed device, lifecycle, and tenant/site ownership validation (`DQ-007` / `ING-010` / `ING-011`).
+- Automatic MQTT/database recovery (`HIGH-01` design pending approval in `docs/mqtt-recovery-design.md`).
 - Device offline-status monitoring.
 - Automatic data-retention policies.
-- Integration and end-to-end tests.
+- Isolated real-PostgreSQL integration and end-to-end tests (`QA-008`–`010`).
 
 
-##10. Future Extensions
+## 10. Future Extensions
 
 Possible future additions:
 - Continuous aggregates for long-term analytics.

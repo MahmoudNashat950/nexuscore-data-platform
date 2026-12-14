@@ -25,6 +25,7 @@ ingestion/
 │       ├── schemas.py
 │       ├── config.py
 │       ├── migrations.py
+│       ├── provision.py
 │       ├── mqtt_subscriber.py
 │       ├── database.py
 │       └── repositories/
@@ -33,6 +34,7 @@ ingestion/
 └── tests/
     ├── test_migrations.py
     ├── test_mqtt_subscriber.py
+    ├── test_provision.py
     ├── test_quarantine.py
     └── test_schemas.py
 ```
@@ -170,8 +172,8 @@ for investigation without inserting them into telemetry or updating device state
 | `preserve_until` | SQL NULL |
 
 The repository passes ordinary JSON text directly to PostgreSQL. JSONB preserves
-the value, including JSON `null`, but normalizes formatting and duplicate keys.
-Malformed JSON, invalid UTF-8, and nonstandard constants such as `NaN` use a
+the value, including JSON `null`, but normalizes formatting, duplicate keys,
+and numeric representation. Malformed JSON, invalid UTF-8, and nonstandard constants such as `NaN` use a
 JSONB object containing the Base64 encoding of the complete original bytes.
 The same fallback covers excessive nesting, escaped NULs, and unpaired surrogates.
 For example, a single byte `0xff` is stored as `{"encoding":"base64","data":"/w=="}`.
@@ -197,13 +199,16 @@ redelivery after a lost acknowledgment can create another quarantine record.
 
 ## 8. Automated Tests
 
-Run the migration, schema, quarantine repository, and MQTT tests without a broker or database.
+Run the migration, provisioning, schema, quarantine, MQTT subscriber, and simulator unit tests from the repository root without a broker or database:
 
 ```bash
-cd ingestion
-pip install -e ".[dev]"
-python -m pytest
+ingestion/.venv/bin/python -m pip install --constraint ingestion/requirements.txt --editable "./ingestion[dev]"
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
+  ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir \
+  ingestion/tests simulator/tests
 ```
+
+All 204 tests (178 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL integration tests and automatic recovery tests remain pending.
 
 ## 9. Live MQTT verification on 2026-12-13
 
