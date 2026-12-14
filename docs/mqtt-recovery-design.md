@@ -113,11 +113,33 @@ Treat QoS 1 acknowledgment as three explicit stages:
 
 ---
 
-## 3. Coordination with `REL-006` (Subscription Readiness & QoS Enforcement)
+## 3. `REL-006`: Subscription Readiness and QoS Enforcement Design
 
-`REL-006` requires that a rejected `SUBACK` or QoS downgrade (`< QOS 1`) is treated as unhealthy (no normal readiness). Under this design:
-- `session.subscription_ready` starts `False` on every connect and becomes `True` only when `on_subscribe` verifies `len(reason_codes) == 1 and reason_codes[0] == QOS`.
-- If `client.subscribe()` fails or `on_subscribe` receives a rejection/downgrade, `session.subscription_ready` stays `False`, the failure latch trips, and the supervisor disconnects and enters bounded recovery (or exits if configured as fatal).
+- **Status:** Design complete — **Implementation BLOCKED** pending `DEC-DE-01` / Order 02 (`HIGH-01` single reconnect owner and downgrade retry-vs-exit policy).
+- **Verified current gap (`mqtt_subscriber.py`):** `on_connect` calls `client.subscribe(topic, qos=QOS)` and `on_subscribe` checks `len(reason_codes) != 1 or reason_codes[0] != QOS`, but both only log on error. The client stays connected and healthy-looking with no readiness flag and no disconnect/recovery trigger.
+
+### 3.1 Readiness Invariant and State Transitions
+
+1. **`SessionState.subscription_ready: bool` (default `False`):**
+   - Reset to `False` whenever a connection attempt starts, inside `on_connect` before calling `client.subscribe()`, and inside `on_disconnect`.
+   - Set to `True` **only** in `on_subscribe` when `mid == pending_subscribe_mid`, `len(reason_codes) == 1`, and `reason_codes[0] == QOS` (`1`).
+   - Expose readiness via `SessionState.is_ready` (`connected and subscription_ready and not failed`), never treating CONNACK alone as ready.
+2. **Failure and Downgrade Handling (no silent degradation):**
+   - `client.subscribe()` returning `result != mqtt.MQTT_ERR_SUCCESS` (or raising): trip failure latch (`failed = True`), keep `subscription_ready = False`, disconnect and hand off to the single reconnect owner.
+   - Rejected `SUBACK` (`reason_code.is_failure`, e.g., `Not authorized`, `Unspecified error`) or unexpected `len(reason_codes) != 1`: keep `subscription_ready = False`, log error, trip failure latch, and disconnect.
+   - **QoS downgrade (`Granted QoS 0` when `QOS == 1`):** treat identically to rejection (`subscription_ready = False`, trip failure latch, disconnect). Operating at QoS 0 silently breaks at-least-once broker retention/redelivery.
+   - **Reconnect reset:** Even when `flags.session_present is True`, `on_connect` still re-issues `SUBSCRIBE` at `QOS = 1` and waits for `SUBACK` before setting `subscription_ready = True` (unless an explicit retained-subscription policy overrides this).
+3. **Why implementation is deferred to `DEC-DE-01`:**
+   - Implementing disconnect/retry inside `on_subscribe` while Paho's `loop_forever(reconnect_on_failure=True)` remains active would introduce competing recovery logic.
+   - `DEC-DE-01` item 5 must decide whether a QoS 0 downgrade retries with bounded backoff or exits non-zero immediately as broker misconfiguration.
+
+### 3.2 Planned Verification Cases (post-approval)
+
+- Rejected `SUBACK` (`Unspecified error` / `Not authorized`) keeps `subscription_ready == False`, trips failure latch, and prevents normal readiness.
+- Downgraded `SUBACK` (`Granted QoS 0`) keeps `subscription_ready == False`, trips failure latch, and triggers configured recovery/exit.
+- Multi-code or mismatched-`mid` `SUBACK` is rejected safely.
+- `client.subscribe()` returning `MQTT_ERR_NO_CONN` trips failure latch without waiting indefinitely for `SUBACK`.
+- Reconnect after failure resets `subscription_ready` to `False` until a new `SUBACK` grants QoS 1.
 
 ---
 

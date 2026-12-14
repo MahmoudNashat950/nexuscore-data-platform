@@ -52,7 +52,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 01 | REL-001–005,008–010; INF-007: HIGH-01 recovery design review | DONE (design only) | Corrective review; locate existing revised HIGH-01 brief | Verified no prior brief in repo; `docs/mqtt-recovery-design.md` covers failure latch, one reconnect owner, bounded backoff/timeouts, retained-session redelivery, continuity loss, uncertain commits (`telemetry.py` gap noted), ACK stages, graceful shutdown, and `DEC-DE-01` unresolved decisions; Order 02 remains BLOCKED |
 | 02 | REL-001–005,008–010; INF-007: HIGH-01 implementation | BLOCKED | Explicit approval of revised design and successful independent corrective review | Recoverable persistence failure triggers controlled recovery, no further failed-session ACK or processing, bounded operations, no ACK on uncertain transaction, no silent session loss, shutdown cancels retries; focused and live isolated failure tests |
 | 03 | DEV-002: Python tests in GitHub Actions | DONE | Corrective review passes; preserve existing CI | Added `python-tests` job to `.github/workflows/ci.yml` (Python 3.12, `--constraint ingestion/requirements.txt --editable "./ingestion[dev]"`, isolated `pytest` on `ingestion/tests simulator/tests`); preserved existing whitespace and Compose checks; validated locally (204 passed, `pip check`, `git diff --check`); remote CI execution pending authorized push |
-| 04 | REL-006: subscription readiness and QoS enforcement | READY after GATE-REV (design first) | ING-002; coordinate with HIGH-01 design; no competing recovery logic | Rejected SUBACK/QoS downgrade is unhealthy; no normal readiness; test reconnect and failure cases; if behavior depends on pending recovery design, block implementation |
+| 04 | REL-006: subscription readiness and QoS enforcement | BLOCKED (design complete) | ING-002; coordinate with HIGH-01 design; no competing recovery logic | Design recorded in `docs/mqtt-recovery-design.md` §3 (`subscription_ready` invariant, QoS 0 downgrade rejection, reconnect reset, test cases); implementation BLOCKED on `DEC-DE-01` / Order 02 to avoid competing reconnect logic |
 | 05 | REL-007: unexpected topic disposition | PROPOSED | Explicit safe disposition policy, persistent subscription semantics | Unexpected topics cannot be silently processed as telemetry or cause uncontrolled retry; tests for obsolete subscriptions |
 | 06 | DQ-007 / ING-010: unknown-device policy | READY (design only) | Agree permanent disposition before implementation | Distinguish unknown device from transient FK/DB error; durable quarantine or approved bounded reconciliation, no ACK before durability, no endless retry |
 | 07 | DQ-007 / ING-010: unknown-device implementation | BLOCKED | Approved policy; recovery design compatibility | Real FK and transient failure tests; correct error classification, durable disposition, ACK order |
@@ -107,13 +107,13 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 04: REL-006 — subscription readiness and QoS enforcement (design first) |
-| State | READY (design first; coordinate with HIGH-01 design) |
-| Expected HEAD | `0c8c9f781eac1ec61931a7a9d9627e11384c6bae` (prior to DEV-002 commit) |
+| Active task | Order 06: DQ-007 / ING-010 — unknown-device policy (design only) |
+| State | READY (design only; REL-006 design complete, implementation blocked on DEC-DE-01) |
+| Expected HEAD | `5d8eed7b74e0e739e5434c7982ee371f5631bfac` (prior to REL-006 design commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `.github/workflows/ci.yml` and `PROJECT_ROADMAP.md` staged for DEV-002 commit |
+| Working tree | `docs/mqtt-recovery-design.md` and `PROJECT_ROADMAP.md` staged for REL-006 design commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 04 (REL-006) — subscription readiness and QoS enforcement (design/eligibility check) |
+| Next task | Order 06 (DQ-007 / ING-010) — unknown-device policy (design only) |
 | Remote publication | NOT AUTHORIZED |
 | Known blocker | Specific HIGH-01 recovery design approval (DEC-DE-01); remote CI run pending push; academic and Software Team decisions |
 | Interrupted work | None |
@@ -189,9 +189,27 @@ Tests (commands, results, limitations):
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 204 passed in 1.53s (mocked DB/MQTT).
 - Limitation: GitHub Actions workflow execution on GitHub runners cannot be observed until push is authorized; local `act` / runner not present, YAML structure and test command verified locally.
 Reviewer (independent or self-review) and verdict: Self-review — passes all local checks; preserves `validate` job (`git diff --check` and `docker compose config --quiet`).
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 5d8eed7b74e0e739e5434c7982ee371f5631bfac (recorded in REL-006 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: Remote CI run blocked by push restriction (`NOT AUTHORIZED`).
 Next eligible task: Order 04 (REL-006) — subscription readiness and QoS enforcement (design first).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:19:00+02:00
+Task ID and status: Order 04 (REL-006) — Design DONE; Implementation BLOCKED
+Base HEAD / branch: 5d8eed7b74e0e739e5434c7982ee371f5631bfac / feature/mqtt-subscriber
+Scope and acceptance criteria: Design subscription readiness and QoS 1 enforcement coordinated with HIGH-01 without introducing competing recovery logic; block implementation if dependent on pending recovery design.
+Changed files / actual diff:
+- docs/mqtt-recovery-design.md (expanded §3 with REL-006 readiness invariant, failure/downgrade rules, blocking rationale, and planned verification cases)
+- PROJECT_ROADMAP.md (recorded `5d8eed7` SHA and `REL-006` design completion / implementation block)
+Tests (commands, results, limitations):
+- Design-only step; no runtime code changed. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — verified against `mqtt_subscriber.py` (`on_connect`, `on_subscribe`) and Order 04 criteria.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: DEC-DE-01 / Order 02 approval (single reconnect owner and QoS-downgrade retry-vs-exit policy) before REL-006 implementation.
+Next eligible task: Order 06 (DQ-007 / ING-010) — unknown-device policy (design only).
 Push or merge performed: NO
 ```
