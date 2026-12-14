@@ -64,7 +64,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 13 | DEV-003: reconcile technical docs | DONE | Verified source and test evidence; scope only to completed features | Reconciled `README.md`, `docs/telemetry-ingestion.md`, and `docs/database-design.md` with actual code, `provision.py`/`migrations.py`, placeholder dirs, isolated 204-test suite, pending recovery/retention status, and numeric normalization note |
 | 14 | GATE-PR: integrated baseline | BLOCKED | Required PR #11 corrections and tests accepted; explicit owner authorization | Review local/remote diff and CI evidence; propose publish and merge separately; do not execute without authorization |
 | 15 | INT-001,003–005,008–009: identity contract | DONE (design only) | Software Team agreement for final contract | `docs/identity-contract-design.md` defines Device vs Entity separation, many-to-many Room associations, connectivity vs freshness + provenance separation, zero fabricated operational IDs, legacy compatibility, and pending `DEC-SW-*`/`DEC-DE-05` decisions; implementation remains BLOCKED |
-| 16 | DB-012: incremental DE migrations | READY (design only) | Preserve 001–003; approved evolution design; integrated baseline before implementation | Existing and fresh installations, migration ledger/checksums, transactional rollback and schema compatibility, isolated DB tests |
+| 16 | DB-012: incremental DE migrations | DONE (design only) | Preserve 001–003; approved evolution design; integrated baseline before implementation | `docs/incremental-migrations-design.md` specifies prefix-verified ledger evolution, fresh vs 001–003 upgrade behavior, transactional rollback, additive DDL rules, isolated DB tests, and pending `DEC-DE-03` decisions; implementation awaits integrated baseline & approvals |
 | 17 | INT-002,012: metadata synchronization | BLOCKED | Approved source interface, identity contract and migration capability | Read-only REST/export fixtures, stable UUIDs, minimal metadata, reconciliation, no credentials/auth replication |
 | 18 | ING-012 / INT-004,008: versioned Entity-aware event contract | BLOCKED | Identity and schema approvals | Legacy Device-only events coexist with new Entity events; valid parent linkage, event identity, timestamp and provenance |
 | 19 | INT-006–007,011 / QA-012: operational telemetry integration | BLOCKED | Approved transport and contract | WebSocket adapter or approved alternative; distinguish optimistic and physical observations; document non-replayable gaps; contract tests; no Software Team modifications |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 16: DB-012 — incremental DE migrations (design only) |
-| State | READY (design only; Order 15 complete) |
-| Expected HEAD | `783b07b35d3445349baa358dc3424e2ffa5067e5` (prior to Order 15 commit) |
+| Active task | Order 24: ANA-001–002 — historical and latest readings (design only) |
+| State | READY (design only; Order 16 complete) |
+| Expected HEAD | `c1a83996324d1b7a479c23eab15a23e665864e80` (prior to Order 16 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/identity-contract-design.md` and `PROJECT_ROADMAP.md` staged for Order 15 commit |
+| Working tree | `docs/incremental-migrations-design.md` and `PROJECT_ROADMAP.md` staged for Order 16 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 16 (`DB-012` design only), then Orders 24, 27 (design only) |
+| Next task | Order 24 (`ANA-001–002` design only), then Order 27 (`AI-001` design only) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic and Software Team decisions (`DEC-SW-*`) |
+| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DEC-DE-03 (migration design), DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic and Software Team decisions (`DEC-SW-*`) |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -283,9 +283,27 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; verified against migrations 001–003 and `provision.py`. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 15 acceptance criteria without fabricating IDs or assuming unapproved Software Team contracts.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): c1a83996324d1b7a479c23eab15a23e665864e80 (recorded in Order 16 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: Software Team and DE agreements (`DEC-SW-02`, `DEC-SW-05`, `DEC-SW-06`, `DEC-DE-05`) before `INT-002`/`INT-012`/`ING-012` implementation.
 Next eligible task: Order 16 (DB-012) — incremental DE migrations (design only).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:37:00+02:00
+Task ID and status: Order 16 (DB-012) — DONE (design only)
+Base HEAD / branch: c1a83996324d1b7a479c23eab15a23e665864e80 / feature/mqtt-subscriber
+Scope and acceptance criteria: Design incremental DE migrations preserving 001–003, supporting fresh and existing installations, verifying ledger checksums, ensuring transactional rollback and backward compatibility, and defining isolated DB tests.
+Changed files / actual diff:
+- docs/incremental-migrations-design.md (new design doc)
+- PROJECT_ROADMAP.md (recorded `c1a8399` SHA and Order 16 completion)
+Tests (commands, results, limitations):
+- Design-only step; verified against `ingestion/src/nexuscore_ingestion/migrations.py`. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 16 acceptance criteria.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: DEC-DE-03 approval and integrated baseline (`GATE-PR`) before implementing `004+` migrations.
+Next eligible task: Order 24 (ANA-001–002) — historical and latest readings (design only).
 Push or merge performed: NO
 ```
