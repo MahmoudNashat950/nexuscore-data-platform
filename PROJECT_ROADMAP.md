@@ -51,7 +51,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 00 | GATE-REV: independent corrective commit review | DONE | Verify exact HEAD and parent; no source changes | PASS WITH NOTES (isolated reviewer `8151f1e6-bad9-4cd5-9ad9-fb824f26f962`): reserved-wrapper collision, decode once, exact bytes on fallback, compatible JSONB normalization, savepoint/commit/ACK behavior, regression tests (178 ingestion + 26 simulator = 204 passed), legacy ambiguity, no scope creep |
 | 01 | REL-001–005,008–010; INF-007: HIGH-01 recovery design review | DONE (design only) | Corrective review; locate existing revised HIGH-01 brief | Verified no prior brief in repo; `docs/mqtt-recovery-design.md` covers failure latch, one reconnect owner, bounded backoff/timeouts, retained-session redelivery, continuity loss, uncertain commits (`telemetry.py` gap noted), ACK stages, graceful shutdown, and `DEC-DE-01` unresolved decisions; Order 02 remains BLOCKED |
 | 02 | REL-001–005,008–010; INF-007: HIGH-01 implementation | BLOCKED | Explicit approval of revised design and successful independent corrective review | Recoverable persistence failure triggers controlled recovery, no further failed-session ACK or processing, bounded operations, no ACK on uncertain transaction, no silent session loss, shutdown cancels retries; focused and live isolated failure tests |
-| 03 | DEV-002: Python tests in GitHub Actions | READY after GATE-REV | Corrective review passes; preserve existing CI | Install declared dependencies reproducibly, run ingestion/simulator tests, fail on failures, retain current whitespace and Compose checks; validate workflow locally; remote run pending authorized push |
+| 03 | DEV-002: Python tests in GitHub Actions | DONE | Corrective review passes; preserve existing CI | Added `python-tests` job to `.github/workflows/ci.yml` (Python 3.12, `--constraint ingestion/requirements.txt --editable "./ingestion[dev]"`, isolated `pytest` on `ingestion/tests simulator/tests`); preserved existing whitespace and Compose checks; validated locally (204 passed, `pip check`, `git diff --check`); remote CI execution pending authorized push |
 | 04 | REL-006: subscription readiness and QoS enforcement | READY after GATE-REV (design first) | ING-002; coordinate with HIGH-01 design; no competing recovery logic | Rejected SUBACK/QoS downgrade is unhealthy; no normal readiness; test reconnect and failure cases; if behavior depends on pending recovery design, block implementation |
 | 05 | REL-007: unexpected topic disposition | PROPOSED | Explicit safe disposition policy, persistent subscription semantics | Unexpected topics cannot be silently processed as telemetry or cause uncontrolled retry; tests for obsolete subscriptions |
 | 06 | DQ-007 / ING-010: unknown-device policy | READY (design only) | Agree permanent disposition before implementation | Distinguish unknown device from transient FK/DB error; durable quarantine or approved bounded reconciliation, no ACK before durability, no endless retry |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 03: DEV-002 — Python tests in GitHub Actions |
-| State | READY (GATE-REV and HIGH-01 design review complete) |
-| Expected HEAD | `e0ca9ce5d0aa7c4f35e3770ba1ba7eb3bc39f006` (prior to Order 01 commit) |
+| Active task | Order 04: REL-006 — subscription readiness and QoS enforcement (design first) |
+| State | READY (design first; coordinate with HIGH-01 design) |
+| Expected HEAD | `0c8c9f781eac1ec61931a7a9d9627e11384c6bae` (prior to DEV-002 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/mqtt-recovery-design.md` and `PROJECT_ROADMAP.md` staged for Order 01 commit |
-| Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -s -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | DEV-002 (Python tests in GitHub Actions) |
+| Working tree | `.github/workflows/ci.yml` and `PROJECT_ROADMAP.md` staged for DEV-002 commit |
+| Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
+| Next task | Order 04 (REL-006) — subscription readiness and QoS enforcement (design/eligibility check) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | Specific HIGH-01 recovery design approval (DEC-DE-01); academic and Software Team decisions |
+| Known blocker | Specific HIGH-01 recovery design approval (DEC-DE-01); remote CI run pending push; academic and Software Team decisions |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -168,9 +168,30 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only task; inspected Paho MQTT 2.1.0 and Psycopg Pool 3.3.3 APIs and baseline code. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — complete against all 9 Order 01 acceptance items; Order 02 kept BLOCKED pending owner approval of DEC-DE-01.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 0c8c9f781eac1ec61931a7a9d9627e11384c6bae (recorded in DEV-002 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: DEC-DE-01 owner decisions (retry limit vs indefinite bounded backoff, continuity-loss halt vs log, persistent session marker, timeout bounds, REL-006 QoS downgrade policy) before Order 02 implementation.
 Next eligible task: Order 03 (DEV-002) — Python tests in GitHub Actions.
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:16:00+02:00
+Task ID and status: Order 03 (DEV-002) — DONE (remote GitHub Actions run pending authorized push)
+Base HEAD / branch: 0c8c9f781eac1ec61931a7a9d9627e11384c6bae / feature/mqtt-subscriber
+Scope and acceptance criteria: Install declared Python dependencies reproducibly in GitHub Actions, run ingestion and simulator tests, fail on test failures, retain existing whitespace and Docker Compose checks, and validate locally.
+Changed files / actual diff:
+- .github/workflows/ci.yml (added `python-tests` job while keeping existing `validate` job untouched)
+- PROJECT_ROADMAP.md (recorded `0c8c9f7` SHA and `DEV-002` completion)
+Tests (commands, results, limitations):
+- git diff --check -> clean (exit 0).
+- ingestion/.venv/bin/python -m pip check -> No broken requirements found.
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 204 passed in 1.53s (mocked DB/MQTT).
+- Limitation: GitHub Actions workflow execution on GitHub runners cannot be observed until push is authorized; local `act` / runner not present, YAML structure and test command verified locally.
+Reviewer (independent or self-review) and verdict: Self-review — passes all local checks; preserves `validate` job (`git diff --check` and `docker compose config --quiet`).
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Remote CI run blocked by push restriction (`NOT AUTHORIZED`).
+Next eligible task: Order 04 (REL-006) — subscription readiness and QoS enforcement (design first).
 Push or merge performed: NO
 ```
