@@ -63,7 +63,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 12 | QA-011: sustained workload | PROPOSED | QA-010; approve duration/targets | 100-device ~10 events/s baseline, throughput/latency/resource and loss accounting; no unsupported production claim |
 | 13 | DEV-003: reconcile technical docs | DONE | Verified source and test evidence; scope only to completed features | Reconciled `README.md`, `docs/telemetry-ingestion.md`, and `docs/database-design.md` with actual code, `provision.py`/`migrations.py`, placeholder dirs, isolated 204-test suite, pending recovery/retention status, and numeric normalization note |
 | 14 | GATE-PR: integrated baseline | BLOCKED | Required PR #11 corrections and tests accepted; explicit owner authorization | Review local/remote diff and CI evidence; propose publish and merge separately; do not execute without authorization |
-| 15 | INT-001,003–005,008–009: identity contract | READY (design only) | Software Team agreement for final contract | Distinguish Device vs Entity, many-to-many Room association, separate connectivity/freshness, no fabricated IDs, legacy data compatible |
+| 15 | INT-001,003–005,008–009: identity contract | DONE (design only) | Software Team agreement for final contract | `docs/identity-contract-design.md` defines Device vs Entity separation, many-to-many Room associations, connectivity vs freshness + provenance separation, zero fabricated operational IDs, legacy compatibility, and pending `DEC-SW-*`/`DEC-DE-05` decisions; implementation remains BLOCKED |
 | 16 | DB-012: incremental DE migrations | READY (design only) | Preserve 001–003; approved evolution design; integrated baseline before implementation | Existing and fresh installations, migration ledger/checksums, transactional rollback and schema compatibility, isolated DB tests |
 | 17 | INT-002,012: metadata synchronization | BLOCKED | Approved source interface, identity contract and migration capability | Read-only REST/export fixtures, stable UUIDs, minimal metadata, reconciliation, no credentials/auth replication |
 | 18 | ING-012 / INT-004,008: versioned Entity-aware event contract | BLOCKED | Identity and schema approvals | Legacy Device-only events coexist with new Entity events; valid parent linkage, event identity, timestamp and provenance |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 15: INT-001,003–005,008–009 — identity contract (design only) |
-| State | READY (design only; DEV-003 complete, QA-008 blocked on missing DB runtime) |
-| Expected HEAD | `cd72126ffdf1b9024ef4b55236f50346ae91e6ad` (prior to DEV-003 commit) |
+| Active task | Order 16: DB-012 — incremental DE migrations (design only) |
+| State | READY (design only; Order 15 complete) |
+| Expected HEAD | `783b07b35d3445349baa358dc3424e2ffa5067e5` (prior to Order 15 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `README.md`, `docs/telemetry-ingestion.md`, `docs/database-design.md`, and `PROJECT_ROADMAP.md` staged for DEV-003 commit |
+| Working tree | `docs/identity-contract-design.md` and `PROJECT_ROADMAP.md` staged for Order 15 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 15 (`INT-001,003–005,008–009` design only), then Orders 16, 24, 27 (design only) |
+| Next task | Order 16 (`DB-012` design only), then Orders 24, 27 (design only) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic and Software Team decisions |
+| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DQ-011 policy, QA-008 (no Docker/PostgreSQL runtime in session), remote CI run pending push, academic and Software Team decisions (`DEC-SW-*`) |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -265,9 +265,27 @@ Tests (commands, results, limitations):
 - Checked Docker/PostgreSQL runtime availability (`docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres` all absent -> QA-008 blocked).
 - git diff --check -> clean (to be verified on staged commit).
 Reviewer (independent or self-review) and verdict: Self-review — verified all claims and counts directly against repository files and pytest collection.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 783b07b35d3445349baa358dc3424e2ffa5067e5 (recorded in Order 15 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: QA-008 blocked on disposable PostgreSQL/Docker availability in session.
 Next eligible task: Order 15 (INT-001,003–005,008–009) — identity contract (design only).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:34:00+02:00
+Task ID and status: Order 15 (INT-001,003–005,008–009) — DONE (design only)
+Base HEAD / branch: 783b07b35d3445349baa358dc3424e2ffa5067e5 / feature/mqtt-subscriber
+Scope and acceptance criteria: Design Device vs Entity identity contract covering many-to-many room associations, separate connectivity/freshness/provenance, zero fabricated operational IDs, and legacy compatibility.
+Changed files / actual diff:
+- docs/identity-contract-design.md (new design doc)
+- PROJECT_ROADMAP.md (recorded `783b07b` SHA and Order 15 completion)
+Tests (commands, results, limitations):
+- Design-only step; verified against migrations 001–003 and `provision.py`. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — satisfies Order 15 acceptance criteria without fabricating IDs or assuming unapproved Software Team contracts.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Software Team and DE agreements (`DEC-SW-02`, `DEC-SW-05`, `DEC-SW-06`, `DEC-DE-05`) before `INT-002`/`INT-012`/`ING-012` implementation.
+Next eligible task: Order 16 (DB-012) — incremental DE migrations (design only).
 Push or merge performed: NO
 ```
