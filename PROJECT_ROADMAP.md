@@ -57,7 +57,7 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 06 | DQ-007 / ING-010: unknown-device policy | DONE (design only) | Agree permanent disposition before implementation | `docs/unknown-device-policy.md` distinguishes `ForeignKeyViolation` (`23503` on device FKs) from transient DB errors, defines Option A (durable quarantine, recommended) vs Option B (bounded reconciliation), enforces no-ACK-before-durability and HIGH-01 compatibility; Order 07 remains BLOCKED pending `DEC-DE-02` |
 | 07 | DQ-007 / ING-010: unknown-device implementation | BLOCKED | Approved policy; recovery design compatibility | Real FK and transient failure tests; correct error classification, durable disposition, ACK order |
 | 08 | ING-011: tenant/site and device ownership validation | PROPOSED | Canonical reference semantics, approval of rejection policy | Mismatched registered scope cannot persist or be ACKed without approved durable disposition; test cross-scope attempts |
-| 09 | DQ-011: duplicate JSON-key loss gap (new tracking ID) | READY (design only after review) | Decide duplicate-key policy and raw-byte retention semantics | Identify duplicates before normalization; document distinction between byte preservation and semantic JSONB; approved tests and policy before implementation |
+| 09 | DQ-011: duplicate JSON-key loss gap (new tracking ID) | DONE (design only) | Decide duplicate-key policy and raw-byte retention semantics | `docs/duplicate-json-keys-design.md` defines pre-normalization `object_pairs_hook` detection (`DuplicateJsonKeyError`), semantic JSONB vs Base64 byte-preservation trade-offs, policy decisions, and test plan; implementation awaits policy approval |
 | 10 | QA-008: isolated real PostgreSQL integration suite | READY after GATE-REV | Verified disposable DB; no live DB access | Real constraints, rollback, commit confirmation, dedup and quarantine tested; no shared data writes |
 | 11 | QA-009–010: MQTT failure injection and E2E | BLOCKED | HIGH-01 implementation, isolated broker/DB | Database outage/recovery, replay, session loss, duplicate, ACK interruption and simulator flow tested at exact revision |
 | 12 | QA-011: sustained workload | PROPOSED | QA-010; approve duration/targets | 100-device ~10 events/s baseline, throughput/latency/resource and loss accounting; no unsupported production claim |
@@ -107,15 +107,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Initial value |
 |---|---|
-| Active task | Order 09: DQ-011 — duplicate JSON-key loss gap (design only) |
-| State | READY (design only; Order 06 complete, Order 07 blocked on DEC-DE-02) |
-| Expected HEAD | `7b279e632126c662f5c136c26fd4687cb7cbcf96` (prior to Order 06 commit) |
+| Active task | Order 10 / 13: QA-008 blocker check and DEV-003 technical docs reconciliation |
+| State | READY (DEV-003) / verifying QA-008 DB availability |
+| Expected HEAD | `2de49a4f5c04c2f1690e3f274a5b64b0e2d45052` (prior to Order 09 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/unknown-device-policy.md` and `PROJECT_ROADMAP.md` staged for Order 06 commit |
+| Working tree | `docs/duplicate-json-keys-design.md` and `PROJECT_ROADMAP.md` staged for Order 09 commit |
 | Last regression | 204 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Next task | Order 09 (DQ-011) — duplicate JSON-key loss gap (design only) |
+| Next task | Order 10 (`QA-008` check) and Order 13 (`DEV-003`: reconcile technical docs) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device policy), remote CI run pending push, academic and Software Team decisions |
+| Known blocker | DEC-DE-01 (HIGH-01/REL-006), DEC-DE-02 (unknown-device), DQ-011 policy approval, remote CI run pending push, academic and Software Team decisions |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -225,9 +225,27 @@ Changed files / actual diff:
 Tests (commands, results, limitations):
 - Design-only step; verified FK constraint names in migration 003 and error flow in `telemetry.py` / `mqtt_subscriber.py`. Baseline 204 tests unchanged.
 Reviewer (independent or self-review) and verdict: Self-review — meets all Order 06 design criteria; Order 07 stays BLOCKED pending DEC-DE-02.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 2de49a4f5c04c2f1690e3f274a5b64b0e2d45052 (recorded in Order 09 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: DEC-DE-02 approval (Option A immediate quarantine vs Option B bounded reconciliation, plus disabled/retired status handling) before Order 07 implementation.
 Next eligible task: Order 09 (DQ-011) — duplicate JSON-key loss gap (design only).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:27:00+02:00
+Task ID and status: Order 09 (DQ-011) — DONE (design only)
+Base HEAD / branch: 2de49a4f5c04c2f1690e3f274a5b64b0e2d45052 / feature/mqtt-subscriber
+Scope and acceptance criteria: Document pre-normalization duplicate JSON-key detection, distinction between semantic JSONB and raw-byte preservation, policy options, and planned tests prior to implementation.
+Changed files / actual diff:
+- docs/duplicate-json-keys-design.md (new design doc)
+- PROJECT_ROADMAP.md (recorded `2de49a4` SHA and Order 09 completion)
+Tests (commands, results, limitations):
+- Design-only step; verified `mqtt_subscriber.py` and `quarantine.py` JSON decoding paths. Baseline 204 tests unchanged.
+Reviewer (independent or self-review) and verdict: Self-review — satisfies all Order 09 acceptance criteria.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Owner approval of DQ-011 duplicate-key rejection, Base64 fallback retention, and metadata extraction rules prior to implementation.
+Next eligible task: Order 10 (`QA-008` blocker check) and Order 13 (`DEV-003`: reconcile technical docs).
 Push or merge performed: NO
 ```
