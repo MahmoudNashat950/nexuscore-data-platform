@@ -36,7 +36,8 @@ ingestion/
     ├── test_mqtt_subscriber.py
     ├── test_provision.py
     ├── test_quarantine.py
-    └── test_schemas.py
+    ├── test_schemas.py
+    └── test_telemetry_repository.py
 ```
 
 
@@ -133,10 +134,10 @@ All database operations are executed within a single transaction.
 ### Processing Flow
 
 1. Insert the event ID into `event_deduplication`.
-2. If the event ID already exists, skip processing and return `False`.
-3. Insert the event into the `telemetry` hypertable.
+2. If the event ID already exists, skip telemetry and state writes, commit the transaction, and confirm the connection was not closed before returning `False`.
+3. Otherwise insert the event into the `telemetry` hypertable.
 4. Update the corresponding device's latest state if the event timestamp is newer.
-5. Commit the transaction and return `True`.
+5. Commit the outer transaction, confirm the connection was not closed, exit the pool connection context cleanly, and return `True`.
 
 ### Transactional Behavior
 
@@ -208,7 +209,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/tests simulator/tests
 ```
 
-All 204 tests (178 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL integration tests and automatic recovery tests remain pending.
+All 220 tests (194 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL integration tests and automatic recovery tests remain pending.
 
 ## 9. Live MQTT verification on 2026-12-13
 

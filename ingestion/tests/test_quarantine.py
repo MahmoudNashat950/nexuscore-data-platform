@@ -278,6 +278,14 @@ def test_closed_connection_cannot_confirm_commit(conn):
         quarantine.save_quarantine(b"{}", "Rejected")
 
 
+def test_pool_context_exit_failure_propagates(conn):
+    failure = OperationalError("pool exit failed")
+    quarantine.pool.connection.return_value.__exit__.side_effect = failure
+    with pytest.raises(OperationalError) as caught:
+        quarantine.save_quarantine(b"{}", "Rejected")
+    assert caught.value is failure
+
+
 @pytest.mark.parametrize("stage", ["insert", "commit"])
 def test_database_failure_propagates(conn, stage):
     failure = OperationalError(f"{stage} failed")

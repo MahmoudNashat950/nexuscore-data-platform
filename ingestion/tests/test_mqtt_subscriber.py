@@ -389,26 +389,50 @@ def test_callback_continues_after_database_failure(client, message, telemetry, s
 def transaction():
     with patch.object(telemetry_repository, "pool") as pool:
         conn = pool.connection.return_value.__enter__.return_value
+        conn.closed = False
         conn.execute.return_value.fetchone.return_value = (1,)
+        conn._pool = pool
         yield conn.transaction.return_value
 
 
-def test_ack_waits_for_transaction_exit(client, message, transaction):
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_ack_waits_for_transaction_and_pool_exit(client, message, transaction, duplicate):
+    conn = telemetry_repository.pool.connection.return_value.__enter__.return_value
+    if duplicate:
+        conn.execute.return_value.fetchone.return_value = None
     order = Mock()
     order.attach_mock(transaction.__exit__, "commit")
+    order.attach_mock(telemetry_repository.pool.connection.return_value.__exit__, "pool_exit")
     order.attach_mock(client.ack, "ack")
 
     client.on_message(client, client.user_data_get(), message)
 
-    assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
+    assert order.mock_calls == [
+        call.commit(None, None, None),
+        call.pool_exit(None, None, None),
+        call.ack(42, 1),
+    ]
 
 
-def test_commit_failure_skips_ack(client, message, transaction):
-    transaction.__exit__.side_effect = OperationalError("commit failed")
+@pytest.mark.parametrize("duplicate", [False, True])
+@pytest.mark.parametrize("failure", ["commit", "pool_exit", "closed"])
+def test_uncertain_telemetry_outcome_skips_ack(
+    client, message, transaction, duplicate, failure
+):
+    conn = telemetry_repository.pool.connection.return_value.__enter__.return_value
+    if duplicate:
+        conn.execute.return_value.fetchone.return_value = None
+    if failure == "commit":
+        transaction.__exit__.side_effect = OperationalError("commit failed")
+    elif failure == "pool_exit":
+        telemetry_repository.pool.connection.return_value.__exit__.side_effect = (
+            OperationalError("pool exit failed")
+        )
+    else:
+        transaction.__exit__.side_effect = lambda *args: setattr(conn, "closed", True)
 
     client.on_message(client, client.user_data_get(), message)
 
-    transaction.__exit__.assert_called_once_with(None, None, None)
     client.ack.assert_not_called()
 
 

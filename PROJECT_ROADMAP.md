@@ -42,8 +42,8 @@ After activation use the following queue as the actionable overlay to the origin
 | Sequence | Acceptance unit | Readiness after activation | Required evidence / boundaries |
 |---|---|---|---|
 | V2-00 | Reconcile HEAD, status and roadmap | DONE | Verified `adeba36ed83a2a3a4ccee086c9994a20311e2d36`, 13 local commits ahead of `c57f116`, 204 baseline tests passed in 1.53s, only owner-supplied `PROJECT_ROADMAP.md` modified; V2 activation recorded |
-| V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | IN_PROGRESS | No success/duplicate before outer transaction commit + pool/connection context completion and no known closure; propagate commit/rollback/context errors; no ACK on uncertain outcome. Test both insert and duplicate, failure at context exit and closed connection. Preserve latest state and dedup. |
-| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | After V2-01 local review | Single reconnect owner and generation latch; bound connection, CONNACK, SUBACK and SQL/pool operations; verify stop event/backoff and ACK stages; separate transient vs fatal. Explicitly handle retained QoS 1 deliveries arriving before a new SUBACK (do not drop them, do not deadlock readiness; process under verified retained subscription policy or recover safely with bounded buffering/replay). No QoS 0 downgrade. Test stale callbacks, ACK failures, unexpected disconnect, duplicate/uncertain outcomes, session loss, timeout and shutdown. Paho pool internal recovery is not a competing MQTT reconnect owner. Network/commit uncertainty cannot be proven by conn.closed alone. |
+| V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | IMPLEMENTED / INTEGRATION_PENDING | `telemetry.py` exits outer `conn.transaction()`, checks `conn.closed`, and exits `pool.connection()` before returning insert or duplicate; 220 mocked unit tests pass (194 ingestion, 26 simulator); independent reviewer `d95e90ee` PASS; live DB integration pending |
+| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | IN_PROGRESS | Single reconnect owner and generation latch; bound connection, CONNACK, SUBACK and SQL/pool operations; verify stop event/backoff and ACK stages; separate transient vs fatal. Explicitly handle retained QoS 1 deliveries arriving before a new SUBACK (do not drop them, do not deadlock readiness; process under verified retained subscription policy or recover safely with bounded buffering/replay). No QoS 0 downgrade. Test stale callbacks, ACK failures, unexpected disconnect, duplicate/uncertain outcomes, session loss, timeout and shutdown. Paho pool internal recovery is not a competing MQTT reconnect owner. Network/commit uncertainty cannot be proven by conn.closed alone. |
 | V2-03 | DQ-011 duplicate keys (Order 09 implementation) | READY independently if V2-02 blocked | Nested/escaped duplicates, arrays, conflicting IDs, NULL metadata, exact decode once, existing wrappers/normal JSON unchanged, invalid UTF-8/numeric/nesting regressions, no ACK before durable quarantine. Add explicit tests for previously noted scalar and invalid legacy Base64 behavior without changing legacy contract. |
 | V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | After V2-01 and reviewed compatible recovery implementation | Typed domain outcome with transactional registry validation; avoid TOCTOU on lifecycle/scope checks; inspect actual FK constraints and lock/transaction semantics. Do not use an ambiguous error as proof; failed lookup stays unresolved. Test inactive, mismatch, duplicate identity conflicts, real FK and concurrent changes; quarantine failure enters recovery, no ACK. If duplicate policy conflicts with existing event_id contract, do not silently change dedup semantics; record distinct blocker. |
 | V2-05 | REL-007 unexpected topics (Order 05) | After reviewed recovery + quarantine handling | Exact bytes, no valid-path telemetry, no ACK on failure, obsolete subscription fixtures, no destructive broker changes. |
@@ -164,14 +164,14 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | V2-01: REL-008 confirmed transaction outcomes (`telemetry.py` / `quarantine.py`) |
-| State | IN_PROGRESS (V2-00 complete; V2 activated by owner) |
-| Expected HEAD | `adeba36ed83a2a3a4ccee086c9994a20311e2d36` (prior to V2-00 commit) |
+| Active task | V2-02: REL-001–006,009–010 / INF-007 supervisor and subscription readiness |
+| State | IN_PROGRESS (V2-01 locally verified and reviewed PASS) |
+| Expected HEAD | `481b9dc7aa5ec7d997ec4120fda82cf3f1ab8b54` (prior to V2-01 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | Owner-supplied `PROJECT_ROADMAP.md` updated with V2-00 activation and reconciliation |
-| Last regression | 204 passed in 1.53s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Last review | GATE-REV PASS WITH NOTES; review notes retained in historical log |
-| Next task | V2-01 (`REL-008` confirmed transaction outcomes), then V2-02 (`HIGH-01` / `REL-006`) |
+| Working tree | `V2-01` implementation, tests, docs, and roadmap staged for commit |
+| Last regression | 220 passed in 1.37s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
+| Last review | `V2-01` independent reviewer `d95e90ee` — PASS |
+| Next task | V2-02 (`HIGH-01` / `REL-006` supervisor and subscription readiness) |
 | Remote publication | NOT AUTHORIZED |
 | Known blocker | QA-008 runtime missing in last session (to be re-diagnosed in V2-06). External/academic decisions remain pending. |
 | Interrupted work | None |
@@ -417,9 +417,32 @@ Tests (commands, results, limitations):
 - git rev-list --count c57f116ccb7ae91b65c6f0ac5688e7c40a8bce21..HEAD -> 13 local commits.
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 204 passed in 1.53s (mocked DB/MQTT).
 Reviewer (independent or self-review) and verdict: Self-review — exact Git state, diff, and baseline verified locally.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 481b9dc7aa5ec7d997ec4120fda82cf3f1ab8b54 (recorded in V2-01 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: None for V2-01; external DEC-SW-*, DEC-AI-*, DEC-DE-08/10, and GATE-PR remain out of scope.
 Next eligible task: V2-01 (REL-008 confirmed transaction outcomes).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-14T06:51:00+02:00
+Task ID and status: V2-01 (REL-008) — IMPLEMENTED / INTEGRATION_PENDING
+Base HEAD / branch: 481b9dc7aa5ec7d997ec4120fda82cf3f1ab8b54 / feature/mqtt-subscriber
+Scope and acceptance criteria: Ensure save_telemetry() never returns True (inserted) or False (duplicate) before outer conn.transaction() commit, conn.closed check, and pool.connection() context completion; propagate errors; skip ACK on uncertain outcome; preserve dedup and latest device_state semantics.
+Changed files / actual diff:
+- ingestion/src/nexuscore_ingestion/repositories/telemetry.py (single post-context return, conn.closed check after outer transaction for both insert and duplicate)
+- ingestion/tests/test_telemetry_repository.py (new 9-test unit suite covering insert, duplicate, tx_exit/pool_exit failures, closed connection, execute rollback)
+- ingestion/tests/test_mqtt_subscriber.py (updated transaction fixture conn.closed=False; parametrized insert/duplicate ACK ordering and commit/pool_exit/closed failure cases)
+- ingestion/tests/test_quarantine.py (added pool_exit error propagation test)
+- docs/telemetry-ingestion.md (updated Processing Flow, Package Structure, and 220-test count)
+- PROJECT_ROADMAP.md (recorded 481b9dc SHA and V2-01 status)
+Tests (commands, results, limitations):
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 220 passed in 1.37s (194 ingestion, 26 simulator; mocked DB/MQTT).
+- Limitation: Real PostgreSQL/TimescaleDB integration not executed in this step (deferred to V2-06/V2-07).
+Reviewer (independent or self-review) and verdict: Independent isolated read-only reviewer subagent (conversation d95e90ee-0715-4e0d-ba16-0c14dedab600) — PASS (194 ingestion tests passed).
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Live PostgreSQL verification pending V2-06 runtime check; local code review passed so V2-02 is eligible.
+Next eligible task: V2-02 (REL-001–006,009–010 / INF-007 supervisor and subscription readiness).
 Push or merge performed: NO
 ```
