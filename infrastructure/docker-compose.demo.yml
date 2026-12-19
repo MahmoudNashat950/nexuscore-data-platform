@@ -1,0 +1,77 @@
+name: nexuscore_demo_disposable
+
+services:
+  demo-timescaledb:
+    image: timescale/timescaledb:2.23.0-pg17
+    container_name: nexuscore-demo-timescaledb
+    restart: "no"
+    environment:
+      POSTGRES_DB: nexuscore
+      POSTGRES_USER: nexuscore
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:?DEMO_POSTGRES_PASSWORD is required}
+    ports:
+      # Loopback-only HTTP exposure for demo-dashboard (shares this network namespace).
+      # PostgreSQL port 5432 is intentionally NOT published to the host.
+      - "127.0.0.1:8080:8080"
+    tmpfs:
+      - /var/lib/postgresql/data:rw,nosuid,nodev,size=512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "nexuscore", "-d", "nexuscore"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    networks:
+      - demo_isolated_net
+
+  demo-dashboard:
+    image: python:3.12-slim
+    container_name: nexuscore-demo-dashboard
+    restart: "no"
+    network_mode: "service:demo-timescaledb"
+    depends_on:
+      demo-timescaledb:
+        condition: service_healthy
+    working_dir: /workspace
+    volumes:
+      - ..:/workspace:ro
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=512m
+    environment:
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:?DEMO_POSTGRES_PASSWORD is required}
+      DATABASE_URL: postgresql://nexuscore:${DEMO_POSTGRES_PASSWORD:?DEMO_POSTGRES_PASSWORD is required}@127.0.0.1:5432/nexuscore
+      PYTHONPATH: /workspace:/workspace/ingestion/src
+      PYTHON_DOTENV_DISABLED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PIP_CACHE_DIR: /tmp/pip-cache
+      NEXUSCORE_DEMO_MODE: "1"
+      DEMO_BIND_HOST: "0.0.0.0"
+      DEMO_BIND_PORT: "8080"
+    command:
+      - bash
+      - -lc
+      - |
+        set -euo pipefail
+        if [ ! -x /opt/demo-venv/bin/python ]; then
+          python -m venv /opt/demo-venv
+          /opt/demo-venv/bin/python -m pip install --no-cache-dir --quiet -r /workspace/ingestion/requirements.txt
+        fi
+        /opt/demo-venv/bin/python -B -m nexuscore_ingestion.migrations
+        /opt/demo-venv/bin/python -B -m nexuscore_ingestion.provision
+        exec /opt/demo-venv/bin/python -B -m dashboard.server --start-feeder
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/demo/health', timeout=2).read()",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
+networks:
+  demo_isolated_net:
+    name: nexuscore_demo_disposable_net
+    driver: bridge

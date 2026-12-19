@@ -18,7 +18,8 @@ realistic smart-building telemetry.
 - MQTT / Mosquitto — Device messaging (Docker Compose)
 - PostgreSQL + TimescaleDB — Telemetry, metadata, and quarantine storage (Docker Compose)
 - Docker Compose — Local infrastructure (`infrastructure/docker-compose.yml`)
-- Planned (placeholder directories, not yet implemented) — Backend APIs (`backend/`), Dashboard (`dashboard/`), and AI (`ai/`)
+- Planned (placeholder directories, not yet implemented) — Backend APIs (`backend/`), AI (`ai/`)
+- Standalone Simulated Demo — Executive & Operations Dashboard (`dashboard/`, disposable TimescaleDB stack `infrastructure/docker-compose.demo.yml`)
 
 ## Current Progress
 
@@ -28,11 +29,12 @@ realistic smart-building telemetry.
 - [x] Database schema (migrations 001–003 and incremental migration runner capability)
 - [x] POC building and device provisioning
 - [x] Device simulator
-- [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; live broker/DB integration pending)
-- [x] Internal read-only historical & latest telemetry queries (`analytics/readings.py`; live DB verification pending)
-- [ ] Backend APIs
-- [ ] Live dashboard
-- [ ] Data retention, live integration tests, and monitoring
+- [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; TimescaleDB chunk-prefixed FK fix committed; live DB integration verified in DE-02)
+- [x] Internal read-only historical & latest telemetry queries (`analytics/readings.py`; live DB verified in DE-02)
+- [x] Standalone Simulated Dashboard Demo (`dashboard/` + `infrastructure/docker-compose.demo.yml`; clearly labeled simulated data, loopback-only `127.0.0.1:8080`, zero Software Backend integration)
+- [ ] Backend APIs (production `API-001–007` remains blocked on `DEC-DE-09` / `DEC-SW-07`)
+- [ ] Live MQTT broker integration & sustained workload (`DE-03` / `V2-07`)
+- [ ] Data retention activation (`DEC-DE-04`) and AI modeling (`AI-00`)
 
 ## Getting Started
 
@@ -95,19 +97,41 @@ The default workload spreads 100 messages across 10 seconds. Press Ctrl+C to
 stop. See the [simulator guide](docs/simulator.md) for smaller runs, seeded
 measurements and database verification.
 
+### Standalone Dashboard Demo (Simulated Data)
+
+Launch the isolated executive/operations dashboard backed by a disposable
+TimescaleDB instance (`tmpfs`, separate project `nexuscore_demo_disposable`,
+no host port `5432` exposed, zero impact on existing development data):
+
+```bash
+export DEMO_POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+docker compose -p nexuscore_demo_disposable -f infrastructure/docker-compose.demo.yml up -d --wait
+```
+
+Open `http://127.0.0.1:8080` in your browser. All data is explicitly labeled
+as **SIMULATED DEMO DATA** (POC topology only; no live Software Backend,
+hardware, or AI integration).
+
+Tear down ONLY the disposable demo stack when finished:
+
+```bash
+docker compose -p nexuscore_demo_disposable -f infrastructure/docker-compose.demo.yml down -v --remove-orphans
+unset DEMO_POSTGRES_PASSWORD
+```
+
 ### Automated Tests and Limitations
 
-Run the isolated unit test suite (302 mocked tests across `ingestion/tests`,
-`simulator/tests`, and `analytics/tests`) from the repository root without a
-running broker or database:
+Run the isolated unit test suite (337 mocked tests across `ingestion/tests`,
+`simulator/tests`, `analytics/tests`, and `dashboard/tests`) from the
+repository root without a running broker or database:
 
 ```bash
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir \
-  ingestion/tests simulator/tests analytics/tests
+  ingestion/tests simulator/tests analytics/tests dashboard/tests
 ```
 
 Current limitations:
 - Automatic data-retention policies for `telemetry`, `event_deduplication`, and `telemetry_quarantine` are design targets only and are not yet implemented (`DEC-DE-04`).
-- Automated Python tests mock PostgreSQL and MQTT; isolated real-PostgreSQL and live broker failure-injection integration tests (`QA-008`–`011` / `V2-06`–`07`) remain pending Docker/TimescaleDB/Mosquitto runtime availability.
+- Live PostgreSQL/TimescaleDB integration tests (`DE-02` / `V2-06`, 15 tests) pass in the disposable QA stack (`infrastructure/docker-compose.test.yml`), while live MQTT broker failure-injection & sustained workload tests (`DE-03` / `V2-07`) remain pending.
 - In-process MQTT session continuity tracking detects session loss across reconnects within one process run, not across full process restarts.
