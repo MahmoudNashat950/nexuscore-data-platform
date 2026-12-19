@@ -50,8 +50,8 @@ After activation use the following queue as the actionable overlay to the origin
 | V2-06 | QA-008 disposable DB capability (Order 10) | BLOCKED | Read-only diagnostics on `Ubuntu-Recovery` (`6.6.114.1-microsoft-standard-WSL2`, `systemd=true`): `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto` all missing. Owner-side fix: enable Docker Desktop WSL2 integration for `Ubuntu-Recovery` (or start a disposable local PostgreSQL+TimescaleDB container/service on isolated ports/volumes) before running V2-06/V2-07 live integration |
 | V2-07 | QA-009–011 (Orders 11/12) | BLOCKED | Blocked on V2-06 isolated Docker/TimescaleDB/Mosquitto runtime availability |
 | V2-08 | DB-012 runner (Order 16 implementation) | IMPLEMENTED / INTEGRATION_PENDING | `migrations.py` supports immutable 001–003 baseline enforcement, strictly ordered checksummed prefix validation, atomic single-transaction pending batch apply under advisory lock `pg_advisory_xact_lock(61001, 3)`, nontransactional DDL rejection, and rollback; 10 new fixture tests in `test_migrations.py` (297 total passed); no production `004+` SQL added; live DB acceptance pending V2-06 |
-| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | IN_PROGRESS | Read-only queries against existing schema; actual hierarchy joins (do not assume columns exist), tenant isolation including optional filters, deterministic ordering and cursor validation, stale/never-seen/future timestamp, bounded query, correct units and late data semantics. No external API or schema changes. |
-| V2-10 | DEV-003 incremental documentation / QA status | As part of each feature | Record source changes, test evidence, independent or self-review, live limitations, Git and next task. DEV-002 local CI implemented; remote CI not verified. |
+| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | IMPLEMENTED / INTEGRATION_PENDING | Implemented `analytics/readings.py` (`query_historical_readings`, `query_latest_readings`, `classify_freshness`, `encode_cursor`/`decode_cursor`) with read-only transactions, `statement_timeout`, actual `devices`/`rooms`/`device_state` joins, mandatory `tenant_id`, 90-day half-open UTC bounds, 100/1000 keyset pagination bound to filter hash, ratified POC units (`air_quality="unknown"`), and `never_seen`/`fresh`/`stale`/`clock_anomaly` freshness; 5 unit tests in `analytics/tests/test_readings.py` (302 total passed); wired into CI; no public API; live DB verification pending V2-06 |
+| V2-10 | DEV-003 incremental documentation / QA status | DONE (local implementation wave) | Updated README, design docs, AI decision-ID mapping (`DEC-AI-01`–`08`), CI test command, and roadmap checkpoints continuously across V2-00..V2-09; clearly distinguished local mocked verification from pending live integration |
 
 At every iteration choose the first eligible task, or another independent READY task if blocked. When runtime unavailable, continue independent local coding/testing; do not spin on the missing runtime. No extra framework, no repeated design documents just to consume capacity. Stop safely when no eligible work remains or capacity is exhausted. All other queue items remain at their original external/academic/deployment/retention/approval gates. No remote publication even when all local work passes.
 
@@ -164,16 +164,16 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | V2-09: ANA-001–002 internal read-only historical and latest readings queries |
-| State | IN_PROGRESS (V2-08 runner-only locally verified) |
-| Expected HEAD | `5a8fe6ab6cfc210d7c40b5a1a506530bcf32e39b` (prior to V2-08 commit) |
+| Active task | None — all eligible local V2 implementation tasks (V2-00..05, V2-08..10) complete |
+| State | BLOCKED / WAITING_FOR_RUNTIME_AND_EXTERNAL_APPROVALS |
+| Expected HEAD | `c1472127878407f3c59090cd869124a361d62a60` (prior to V2-09/V2-10 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `V2-08` runner, tests, docs, and roadmap staged for commit |
-| Last regression | 297 passed in 2.88s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Last review | `V2-08` self-review — PASS |
-| Next task | V2-09 (`ANA-001–002` internal read-only Python queries) |
+| Working tree | `V2-09` analytics queries, tests, CI update, docs, and roadmap staged for commit |
+| Last regression | 302 passed in 2.66s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests`) |
+| Last review | Independent reviews PASS on `GATE-REV`, `V2-01`, `V2-02`, `V2-03`, `V2-04`; self-review PASS on `V2-05`, `V2-08`, `V2-09` |
+| Next task | Enable Docker/TimescaleDB/Mosquitto runtime in `Ubuntu-Recovery` WSL2 for `V2-06`/`V2-07` live integration, or authorize `GATE-PR` / external decisions |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | `V2-06`/`V2-07` blocked: `Ubuntu-Recovery` WSL2 lacks `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto`. External/academic decisions remain pending. |
+| Known blocker | `V2-06`/`V2-07` blocked: `Ubuntu-Recovery` WSL2 lacks `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto`. External (`DEC-SW-*`), academic (`DEC-AI-*`), alerts (`DEC-DE-08`), retention activation (`DEC-DE-04`), and publication (`DEC-DE-10` / `GATE-PR`) remain unapproved. |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -554,9 +554,31 @@ Tests (commands, results, limitations):
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 297 passed in 2.88s (271 ingestion, 26 simulator; mocked DB).
 - Limitation: Live PostgreSQL advisory-lock concurrency and real DDL rollback tests pending V2-06 runtime availability.
 Reviewer (independent or self-review) and verdict: Self-review — verified 001–003 files untouched, exact existing call counts preserved, and all 10 new fixture tests pass with `-p no:tmpdir`.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): c1472127878407f3c59090cd869124a361d62a60 (recorded in V2-09 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: Live PostgreSQL verification pending V2-06; actual 004+ schema scripts remain gated by GATE-PR and approved content.
 Next eligible task: V2-09 (ANA-001–002 internal read-only Python queries).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-19T22:37:00+02:00
+Task ID and status: V2-09 (ANA-001–002) — IMPLEMENTED / INTEGRATION_PENDING; V2-10 (DEV-003) — DONE (local wave)
+Base HEAD / branch: c1472127878407f3c59090cd869124a361d62a60 / feature/mqtt-subscriber
+Scope and acceptance criteria: Implement internal read-only Python historical and latest telemetry queries against existing 001–003 schema with actual joins, mandatory tenant scope, 90-day half-open UTC bounds, 100/1000 keyset pagination bound to filters, ratified simulator units (`air_quality="unknown"`), freshness classification (`never_seen`/`fresh`/`stale`/`clock_anomaly`), and read-only transaction with statement timeout; reconcile README and AI decision-ID mapping.
+Changed files / actual diff:
+- analytics/__init__.py & analytics/readings.py (new internal read-only query module)
+- analytics/tests/test_readings.py (5 unit tests covering freshness/future clock anomaly, hierarchy joins, keyset pagination & cross-tenant cursor rejection, invalid bounds, and units)
+- .github/workflows/ci.yml (added `analytics/tests` to CI pytest command)
+- README.md, docs/analytics-readings-design.md, docs/telemetry-ingestion.md, docs/ai-objective-and-evaluation-plan.md (reconciled status, 302-test count, and DEC-AI-01..08 mapping)
+- PROJECT_ROADMAP.md (recorded c147212 SHA, V2-09/V2-10 status, and final checkpoint)
+Tests (commands, results, limitations):
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests -> 302 passed in 2.66s (271 ingestion, 26 simulator, 5 analytics; mocked DB/MQTT).
+- Limitation: Live PostgreSQL/TimescaleDB query plan and real integration verification pending V2-06 runtime availability.
+Reviewer (independent or self-review) and verdict: Self-review — verified actual schema joins (`devices` -> `rooms` -> `device_state`), parameterized SQL, cursor filter binding, future-timestamp anomaly handling, and zero external API exposure.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: All remaining V2 tasks (`V2-06`/`V2-07`) blocked on missing Docker/TimescaleDB/Mosquitto runtime in `Ubuntu-Recovery` WSL2; external (`DEC-SW-*`), academic (`DEC-AI-*`), alerts (`DEC-DE-08`), retention activation (`DEC-DE-04`), and push/merge (`GATE-PR`) remain unapproved.
+Next eligible task: None currently unblocked.
 Push or merge performed: NO
 ```

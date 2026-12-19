@@ -1,7 +1,7 @@
 # ANA-001–002: Historical and Latest Readings Queries (Design)
 
-- **Status:** PROPOSED DESIGN — **NO API EXPOSURE** (`API-001–007` remains `BLOCKED`)
-- **Roadmap item:** Order 24 (`ANA-001–002`, design only; simulator-backed query implementation requires separate approval)
+- **Status:** OWNER-ACTIVATED (`DEC-DE-05`/`06`/`09` internal read-only Python queries via Roadmap V2) — **LOCAL IMPLEMENTATION COMPLETE (`V2-09`: `IMPLEMENTED / INTEGRATION_PENDING`)**; **NO API EXPOSURE** (`API-001–007` remains `BLOCKED`)
+- **Roadmap item:** Order 24 (`ANA-001–002`, internal `analytics/readings.py` implemented; live PostgreSQL verification pending `V2-06`)
 - **Baseline:** `feature/mqtt-subscriber` (`0200ba3`)
 
 ---
@@ -53,7 +53,7 @@ Current POC schemas (`schemas.py`) and simulator (`simulator/telemetry.py`) prod
 
 | Device type | Fields | Implicit POC unit / domain |
 |---|---|---|
-| `environmental_sensor` | `temperature`, `humidity`, `air_quality` | °C, % RH, ppm/index |
+| `environmental_sensor` | `temperature`, `humidity`, `air_quality` | °C (`celsius`), `%RH`, simulator-specific / `unknown` (not asserted as ppm) |
 | `energy_meter` | `power`, `voltage`, `current`, `energy` | W, V, A, cumulative kWh |
 | `occupancy_sensor` | `occupancy`, `motion_detected` | boolean |
 | `smart_lighting` | `brightness`, `light_status`, `power` | % (`0–100`), boolean, W |

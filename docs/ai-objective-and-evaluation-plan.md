@@ -68,7 +68,11 @@ Any trained model (e.g., Ridge regression or gradient-boosted trees on tabular l
 ## 5. Unresolved Academic & Team Decisions (`DEC-AI-01`–`DEC-AI-08`)
 
 Implementation (`AI-002+`) awaits explicit confirmation of:
-- `DEC-AI-01` / `DEC-AI-03`: Mandatory model family/use-case count and final selection (energy forecasting vs anomaly detection).
-- `DEC-AI-02`: Acceptance of deterministic/seeded synthetic POC data for evaluation when real hardware data is unavailable.
-- `DEC-AI-04` / `DEC-AI-05`: Required target metrics, baseline bar, and whether live inference (`API-008`) is required for graduation demo.
-- `DEC-AI-06`–`DEC-AI-08`: Approved ML libraries (e.g., `scikit-learn` vs lightweight stats), deliverable format, and schedule capacity.
+- `DEC-AI-01`: Whether an AI/ML model is mandatory.
+- `DEC-AI-02`: Required use-case count.
+- `DEC-AI-03`: Acceptance of deterministic/seeded synthetic POC data when real hardware data is unavailable.
+- `DEC-AI-04`: Selected primary use case (energy forecasting vs contextual anomaly detection).
+- `DEC-AI-05`: Required target metrics and baseline bar.
+- `DEC-AI-06`: Whether live inference (`API-008`) is required for the graduation demo.
+- `DEC-AI-07`: Approved ML libraries/technologies and deliverable format.
+- `DEC-AI-08`: Deadline and team capacity constraints.

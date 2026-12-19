@@ -14,21 +14,22 @@ realistic smart-building telemetry.
 
 ## Architecture
 
-- Python — Device simulation, provisioning, and telemetry ingestion (`simulator/`, `ingestion/`)
+- Python — Device simulation, provisioning, telemetry ingestion, and internal read-only analytics queries (`simulator/`, `ingestion/`, `analytics/`)
 - MQTT / Mosquitto — Device messaging (Docker Compose)
 - PostgreSQL + TimescaleDB — Telemetry, metadata, and quarantine storage (Docker Compose)
 - Docker Compose — Local infrastructure (`infrastructure/docker-compose.yml`)
-- Planned (placeholder directories, not yet implemented) — Analytics (`analytics/`), Backend APIs (`backend/`), Dashboard (`dashboard/`), and AI (`ai/`)
+- Planned (placeholder directories, not yet implemented) — Backend APIs (`backend/`), Dashboard (`dashboard/`), and AI (`ai/`)
 
 ## Current Progress
 
 - [x] Docker and WSL2 environment
 - [x] MQTT broker setup
 - [x] PostgreSQL + TimescaleDB setup
-- [x] Database schema (migrations 001–003 and local migration runner)
+- [x] Database schema (migrations 001–003 and incremental migration runner capability)
 - [x] POC building and device provisioning
 - [x] Device simulator
-- [x] Telemetry ingestion (POC validation, persistence, deduplication, quarantine, and manual QoS 1 ACK; automatic recovery and ownership checks pending)
+- [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; live broker/DB integration pending)
+- [x] Internal read-only historical & latest telemetry queries (`analytics/readings.py`; live DB verification pending)
 - [ ] Backend APIs
 - [ ] Live dashboard
 - [ ] Data retention, live integration tests, and monitoring
@@ -96,16 +97,17 @@ measurements and database verification.
 
 ### Automated Tests and Limitations
 
-Run the isolated unit test suite (204 mocked tests across `ingestion/tests` and
-`simulator/tests`) from the repository root without a running broker or database:
+Run the isolated unit test suite (302 mocked tests across `ingestion/tests`,
+`simulator/tests`, and `analytics/tests`) from the repository root without a
+running broker or database:
 
 ```bash
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir \
-  ingestion/tests simulator/tests
+  ingestion/tests simulator/tests analytics/tests
 ```
 
 Current limitations:
-- Automatic MQTT/database failure recovery (`HIGH-01`), unknown-device disposition, and tenant/site ownership checks are pending approval/implementation (see [recovery design](docs/mqtt-recovery-design.md) and [unknown-device policy](docs/unknown-device-policy.md)).
-- Automatic data-retention policies for `telemetry`, `event_deduplication`, and `telemetry_quarantine` are design targets only and are not yet implemented.
-- Automated Python tests mock PostgreSQL and MQTT; an isolated real-PostgreSQL integration suite (`QA-008`) remains pending.
+- Automatic data-retention policies for `telemetry`, `event_deduplication`, and `telemetry_quarantine` are design targets only and are not yet implemented (`DEC-DE-04`).
+- Automated Python tests mock PostgreSQL and MQTT; isolated real-PostgreSQL and live broker failure-injection integration tests (`QA-008`–`011` / `V2-06`–`07`) remain pending Docker/TimescaleDB/Mosquitto runtime availability.
+- In-process MQTT session continuity tracking detects session loss across reconnects within one process run, not across full process restarts.
