@@ -53,8 +53,8 @@ jobs:
       - name: Install ingestion and test dependencies
         run: python -m pip install --constraint ingestion/requirements.txt --editable "./ingestion[dev]"
 
-      - name: Run ingestion, simulator, and analytics tests
+      - name: Run ingestion, simulator, analytics, and dashboard tests
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
           PYTHON_DOTENV_DISABLED: "1"
-        run: python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests
+        run: python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests dashboard/tests
