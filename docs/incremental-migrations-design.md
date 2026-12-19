@@ -1,7 +1,7 @@
 # DB-012: Incremental Data Engineering Migrations (Design)
 
-- **Status:** PROPOSED DESIGN — **PENDING APPROVAL (`DEC-DE-03`) & INTEGRATED BASELINE**
-- **Roadmap item:** Order 16 (`DB-012`, design only)
+- **Status:** OWNER-ACTIVATED (`DEC-DE-03` runner-only capability via Roadmap V2) — **LOCAL IMPLEMENTATION COMPLETE (`V2-08`: `IMPLEMENTED / INTEGRATION_PENDING`)**
+- **Roadmap item:** Order 16 (`DB-012`, runner-only implementation; actual `004+` domain schema scripts remain gated by `GATE-PR` and approved content; live PostgreSQL verification pending `V2-06`)
 - **Baseline:** `feature/mqtt-subscriber` (`c1a8399`)
 
 ---

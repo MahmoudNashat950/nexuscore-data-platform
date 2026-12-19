@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import re
 from pathlib import Path
 
 import psycopg
@@ -9,7 +10,7 @@ import psycopg
 from nexuscore_ingestion.config import settings
 
 
-# Pin the reviewed SQL so the subscriber can verify the ledger without source files.
+# Pin the reviewed baseline SQL so the subscriber can verify the ledger without source files.
 MIGRATIONS = (
     (
         "001_create_organization_hierarchy.sql",
@@ -24,6 +25,7 @@ MIGRATIONS = (
         "813c538d36a75471dcd6907af5cc34634f4a4d350d5960999ce5f2c858b22ca2",
     ),
 )
+BASELINE_MIGRATIONS = MIGRATIONS
 TABLES = {
     "tenants",
     "sites",
@@ -37,10 +39,28 @@ TABLES = {
     "telemetry_quarantine",
     "schema_migrations",
 }
+_NONTRANSACTIONAL_RE = re.compile(
+    r"\b(?:CONCURRENTLY|VACUUM)\b|^\s*(?:BEGIN|COMMIT|ROLLBACK)\s*;",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
-def _read_sql(filename: str, checksum: str) -> str:
-    source = (Path("database/migrations") / filename).read_text(encoding="utf-8")
+def _validate_specs(migration_specs: tuple[tuple[str, str], ...]) -> None:
+    if len(migration_specs) < len(BASELINE_MIGRATIONS):
+        raise RuntimeError("Migration specs cannot omit immutable baseline 001-003")
+    if migration_specs[: len(BASELINE_MIGRATIONS)] != BASELINE_MIGRATIONS:
+        raise RuntimeError("Immutable baseline migrations 001-003 cannot be altered")
+    names = [name for name, _ in migration_specs]
+    if len(set(names)) != len(names) or names != sorted(names):
+        raise RuntimeError("Migration specs must be unique and strictly ordered")
+
+
+def _read_sql(
+    filename: str,
+    checksum: str,
+    migrations_dir: Path = Path("database/migrations"),
+) -> str:
+    source = (migrations_dir / filename).read_text(encoding="utf-8")
     if hashlib.sha256(source.encode()).hexdigest() != checksum:
         raise RuntimeError(f"Checksum mismatch for {filename}")
 
@@ -52,6 +72,12 @@ def _read_sql(filename: str, checksum: str) -> str:
         if lines[-1] != "COMMIT;":
             raise RuntimeError(f"Unexpected transaction wrapper in {filename}")
         return "\n".join(lines[start + 1 : -1])
+
+    if not filename.startswith("003_") and _NONTRANSACTIONAL_RE.search(source):
+        raise RuntimeError(
+            f"Incremental migration {filename} cannot contain transaction control "
+            "or nontransactional DDL"
+        )
     return source
 
 
@@ -61,7 +87,12 @@ def _check_target(conn: psycopg.Connection) -> None:
         raise RuntimeError(f"Expected nexuscore.public, got {target}")
 
 
-def require_initialized(conn: psycopg.Connection) -> None:
+def require_initialized(
+    conn: psycopg.Connection,
+    *,
+    migration_specs: tuple[tuple[str, str], ...] = MIGRATIONS,
+    expected_tables: set[str] = TABLES,
+) -> None:
     """Check committed migration history and the objects ingestion relies on."""
     _check_target(conn)
     tables = conn.execute("""
@@ -70,15 +101,15 @@ def require_initialized(conn: psycopg.Connection) -> None:
           AND relkind = 'r' AND relpersistence = 'p'
     """).fetchall()
     actual = {row[0] for row in tables}
-    if actual != TABLES:
+    if actual != expected_tables:
         raise RuntimeError(
-            f"Unexpected nexuscore.public schema. Missing {sorted(TABLES - actual)}, "
-            f"extra {sorted(actual - TABLES)}. Check database initialization."
+            f"Unexpected nexuscore.public schema. Missing {sorted(expected_tables - actual)}, "
+            f"extra {sorted(actual - expected_tables)}. Check database initialization."
         )
     history = conn.execute("""
         SELECT filename, sha256 FROM public.schema_migrations ORDER BY filename
     """).fetchall()
-    if tuple(history) != MIGRATIONS:
+    if tuple(history) != migration_specs:
         raise RuntimeError("Incomplete or conflicting public.schema_migrations ledger")
 
     if not conn.execute("""
@@ -95,12 +126,38 @@ def require_initialized(conn: psycopg.Connection) -> None:
         raise RuntimeError("Missing or disabled initial device-state trigger")
 
 
-def initialize(conn: psycopg.Connection) -> bool:
-    """Apply the complete baseline or validate an already initialized volume."""
+def _apply_migrations(
+    conn: psycopg.Connection,
+    pending_specs: tuple[tuple[str, str], ...],
+    pending_scripts: list[str],
+) -> None:
+    for (filename, digest), script in zip(pending_specs, pending_scripts, strict=True):
+        try:
+            conn.execute(script)
+            conn.execute(
+                "INSERT INTO public.schema_migrations (filename, sha256) "
+                "VALUES (%s, %s)",
+                (filename, digest),
+            )
+        except psycopg.Error as exc:
+            raise RuntimeError(f"Migration {filename} failed: {exc}") from exc
+
+
+def initialize(
+    conn: psycopg.Connection,
+    *,
+    migration_specs: tuple[tuple[str, str], ...] = MIGRATIONS,
+    expected_tables: set[str] = TABLES,
+    migrations_dir: Path = Path("database/migrations"),
+) -> bool:
+    """Apply baseline or pending incremental migrations atomically, or validate."""
     if conn.info.hostaddr not in ("127.0.0.1", "::1") or conn.info.port != 5432:
         raise RuntimeError("Initialization requires the local PostgreSQL port 5432")
 
-    scripts = [_read_sql(name, digest) for name, digest in MIGRATIONS]
+    _validate_specs(migration_specs)
+    scripts = [
+        _read_sql(name, digest, migrations_dir) for name, digest in migration_specs
+    ]
     with conn.transaction():
         _check_target(conn)
         conn.execute("SET LOCAL search_path = public, pg_temp")
@@ -110,8 +167,46 @@ def initialize(conn: psycopg.Connection) -> bool:
             "SELECT to_regclass('public.schema_migrations')"
         ).fetchone()
         if ledger and ledger[0] is not None:
-            require_initialized(conn)
-            return False
+            if len(migration_specs) == len(BASELINE_MIGRATIONS):
+                require_initialized(
+                    conn,
+                    migration_specs=migration_specs,
+                    expected_tables=expected_tables,
+                )
+                return False
+
+            history = tuple(
+                conn.execute(
+                    "SELECT filename, sha256 FROM public.schema_migrations ORDER BY filename"
+                ).fetchall()
+            )
+            if (
+                len(history) < len(BASELINE_MIGRATIONS)
+                or len(history) > len(migration_specs)
+                or history != migration_specs[: len(history)]
+            ):
+                raise RuntimeError(
+                    "Incomplete or conflicting public.schema_migrations ledger"
+                )
+            if len(history) == len(migration_specs):
+                require_initialized(
+                    conn,
+                    migration_specs=migration_specs,
+                    expected_tables=expected_tables,
+                )
+                return False
+
+            _apply_migrations(
+                conn,
+                migration_specs[len(history) :],
+                scripts[len(history) :],
+            )
+            require_initialized(
+                conn,
+                migration_specs=migration_specs,
+                expected_tables=expected_tables,
+            )
+            return True
 
         extension = conn.execute("""
             SELECT oid FROM pg_extension
@@ -146,17 +241,12 @@ def initialize(conn: psycopg.Connection) -> bool:
                 applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
             )
         """)
-        for (filename, digest), script in zip(MIGRATIONS, scripts, strict=True):
-            try:
-                conn.execute(script)
-                conn.execute(
-                    "INSERT INTO public.schema_migrations (filename, sha256) "
-                    "VALUES (%s, %s)",
-                    (filename, digest),
-                )
-            except psycopg.Error as exc:
-                raise RuntimeError(f"Migration {filename} failed: {exc}") from exc
-        require_initialized(conn)
+        _apply_migrations(conn, migration_specs, scripts)
+        require_initialized(
+            conn,
+            migration_specs=migration_specs,
+            expected_tables=expected_tables,
+        )
     return True
 
 

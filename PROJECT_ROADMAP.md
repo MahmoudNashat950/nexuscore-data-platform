@@ -49,8 +49,8 @@ After activation use the following queue as the actionable overlay to the origin
 | V2-05 | REL-007 unexpected topics (Order 05) | IMPLEMENTED / INTEGRATION_PENDING | `mqtt_subscriber.py` matches topic via `mqtt.topic_matches_sub`, quarantines unexpected/obsolete topics via `save_quarantine(..., force_raw=True)` (exact wire bytes + bounded reason), never enters telemetry persistence or calls `unsubscribe`, logs QoS 0 policy violation, ACKs QoS 1 only after durable commit, trips latch on failure; 287 mocked unit tests pass; live broker verification pending |
 | V2-06 | QA-008 disposable DB capability (Order 10) | BLOCKED | Read-only diagnostics on `Ubuntu-Recovery` (`6.6.114.1-microsoft-standard-WSL2`, `systemd=true`): `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto` all missing. Owner-side fix: enable Docker Desktop WSL2 integration for `Ubuntu-Recovery` (or start a disposable local PostgreSQL+TimescaleDB container/service on isolated ports/volumes) before running V2-06/V2-07 live integration |
 | V2-07 | QA-009–011 (Orders 11/12) | BLOCKED | Blocked on V2-06 isolated Docker/TimescaleDB/Mosquitto runtime availability |
-| V2-08 | DB-012 runner (Order 16 implementation) | IN_PROGRESS | Runner-only changes and test fixtures; immutable baseline, checksum/ordering, atomic rollback, advisory-lock concurrency, fresh/upgrade/idempotency tests. No new production schema script or live migration. Actual schema evolution still gated by GATE-PR and approved content. |
-| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | After reviewed V2-04 scope validation; live acceptance requires V2-06 | Read-only queries against existing schema; actual hierarchy joins (do not assume columns exist), tenant isolation including optional filters, deterministic ordering and cursor validation, stale/never-seen/future timestamp, bounded query, correct units and late data semantics. No external API or schema changes. |
+| V2-08 | DB-012 runner (Order 16 implementation) | IMPLEMENTED / INTEGRATION_PENDING | `migrations.py` supports immutable 001–003 baseline enforcement, strictly ordered checksummed prefix validation, atomic single-transaction pending batch apply under advisory lock `pg_advisory_xact_lock(61001, 3)`, nontransactional DDL rejection, and rollback; 10 new fixture tests in `test_migrations.py` (297 total passed); no production `004+` SQL added; live DB acceptance pending V2-06 |
+| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | IN_PROGRESS | Read-only queries against existing schema; actual hierarchy joins (do not assume columns exist), tenant isolation including optional filters, deterministic ordering and cursor validation, stale/never-seen/future timestamp, bounded query, correct units and late data semantics. No external API or schema changes. |
 | V2-10 | DEV-003 incremental documentation / QA status | As part of each feature | Record source changes, test evidence, independent or self-review, live limitations, Git and next task. DEV-002 local CI implemented; remote CI not verified. |
 
 At every iteration choose the first eligible task, or another independent READY task if blocked. When runtime unavailable, continue independent local coding/testing; do not spin on the missing runtime. No extra framework, no repeated design documents just to consume capacity. Stop safely when no eligible work remains or capacity is exhausted. All other queue items remain at their original external/academic/deployment/retention/approval gates. No remote publication even when all local work passes.
@@ -164,14 +164,14 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | V2-08: DB-012 incremental migration runner (runner-only + test fixtures) |
-| State | IN_PROGRESS (V2-05 locally verified; V2-06/V2-07 blocked on missing Docker/DB runtime) |
-| Expected HEAD | `c7f7cda1c62d80f0fe24e15ae4d3889333127294` (prior to V2-05 commit) |
+| Active task | V2-09: ANA-001–002 internal read-only historical and latest readings queries |
+| State | IN_PROGRESS (V2-08 runner-only locally verified) |
+| Expected HEAD | `5a8fe6ab6cfc210d7c40b5a1a506530bcf32e39b` (prior to V2-08 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `V2-05` implementation, tests, docs, and roadmap staged for commit |
-| Last regression | 287 passed in 2.50s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Last review | `V2-05` self-review — PASS; `V2-04` independent reviewer `99c9d4c1` PASS WITH NOTES |
-| Next task | V2-08 (`DB-012` runner), then V2-09 (`ANA-001–002` internal queries) |
+| Working tree | `V2-08` runner, tests, docs, and roadmap staged for commit |
+| Last regression | 297 passed in 2.88s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
+| Last review | `V2-08` self-review — PASS |
+| Next task | V2-09 (`ANA-001–002` internal read-only Python queries) |
 | Remote publication | NOT AUTHORIZED |
 | Known blocker | `V2-06`/`V2-07` blocked: `Ubuntu-Recovery` WSL2 lacks `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto`. External/academic decisions remain pending. |
 | Interrupted work | None |
@@ -533,9 +533,30 @@ Tests (commands, results, limitations):
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 287 passed in 2.50s (261 ingestion, 26 simulator; mocked DB/MQTT).
 - Limitation: Live broker obsolete-subscription verification deferred to V2-06/V2-07 runtime availability.
 Reviewer (independent or self-review) and verdict: Self-review — verified exact wire bytes, no valid-path execution, no unsubscribe, bounded reason, QoS 0 warning, and latch on failure.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 5a8fe6ab6cfc210d7c40b5a1a506530bcf32e39b (recorded in V2-08 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: V2-06/V2-07 blocked on missing Docker/PostgreSQL/Mosquitto in `Ubuntu-Recovery` WSL2; V2-08 (DB-012 runner) and V2-09 (ANA-001–002) remain eligible for local implementation.
 Next eligible task: V2-08 (DB-012 incremental migration runner).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-19T22:32:00+02:00
+Task ID and status: V2-08 (DB-012 runner) — IMPLEMENTED / INTEGRATION_PENDING
+Base HEAD / branch: 5a8fe6ab6cfc210d7c40b5a1a506530bcf32e39b / feature/mqtt-subscriber
+Scope and acceptance criteria: Runner-only incremental migration support preserving immutable 001–003, validating ordered checksummed prefix, applying pending scripts and ledger rows atomically in one transaction under advisory lock, rejecting nontransactional DDL, with fresh/upgrade/idempotency/rollback fixture tests (no production 004+ SQL).
+Changed files / actual diff:
+- ingestion/src/nexuscore_ingestion/migrations.py (added `BASELINE_MIGRATIONS`, `_validate_specs`, `_apply_migrations`, nontransactional DDL check, and atomic pending-prefix upgrade path)
+- ingestion/tests/test_migrations.py (added 10 fixture-based tests covering fresh 001–004, incremental upgrade 001–003 -> 001–005, idempotent rerun, atomic rollback, drifted/partial prefix rejection, immutable baseline/ordering, and nontransactional DDL rejection)
+- docs/incremental-migrations-design.md & docs/telemetry-ingestion.md (updated implementation status and 297-test count)
+- PROJECT_ROADMAP.md (recorded 5a8fe6a SHA and V2-08 status)
+Tests (commands, results, limitations):
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 297 passed in 2.88s (271 ingestion, 26 simulator; mocked DB).
+- Limitation: Live PostgreSQL advisory-lock concurrency and real DDL rollback tests pending V2-06 runtime availability.
+Reviewer (independent or self-review) and verdict: Self-review — verified 001–003 files untouched, exact existing call counts preserved, and all 10 new fixture tests pass with `-p no:tmpdir`.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Live PostgreSQL verification pending V2-06; actual 004+ schema scripts remain gated by GATE-PR and approved content.
+Next eligible task: V2-09 (ANA-001–002 internal read-only Python queries).
 Push or merge performed: NO
 ```
