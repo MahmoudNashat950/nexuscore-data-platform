@@ -1,7 +1,7 @@
 # DQ-007 / ING-010: Unknown-Device Telemetry Policy (Design)
 
-- **Status:** PROPOSED DESIGN — **PENDING APPROVAL (`DEC-DE-02`)**
-- **Roadmap items:** Order 06 (`DQ-007 / ING-010` design); Order 07 implementation remains `BLOCKED`
+- **Status:** OWNER-ACTIVATED (`DEC-DE-02` Option A + `ING-010–011` via Roadmap V2) — **LOCAL IMPLEMENTATION COMPLETE (`V2-04`: `IMPLEMENTED / INTEGRATION_PENDING`)**
+- **Roadmap items:** Order 06 design + Order 07/08 local implementation (`V2-04`); live PostgreSQL verification pending `V2-06`/`V2-07`
 - **Baseline:** `feature/mqtt-subscriber` (`7b279e6`)
 
 ---

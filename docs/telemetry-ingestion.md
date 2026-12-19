@@ -145,11 +145,12 @@ All database operations are executed within a single transaction.
 
 ### Processing Flow
 
-1. Insert the event ID into `event_deduplication`.
-2. If the event ID already exists, skip telemetry and state writes, commit the transaction, and confirm the connection was not closed before returning `False`.
-3. Otherwise insert the event into the `telemetry` hypertable.
-4. Update the corresponding device's latest state if the event timestamp is newer.
-5. Commit the outer transaction, confirm the connection was not closed, exit the pool connection context cleanly, and return `True`.
+1. Lock and validate the registered `public.devices` row (`FOR SHARE`) for existence, `lifecycle_status = 'active'`, canonical `(tenant_id, site_id)` UUID ownership, and `device_type` consistency; domain rejections raise `DeviceRegistryError` and route the exact MQTT payload to durable quarantine before ACK.
+2. Insert the event ID into `event_deduplication`.
+3. If the event ID already exists, verify it belongs to the same `device_id` (cross-device `event_id` collisions raise `DeviceRegistryError` -> quarantine); for a genuine duplicate, commit the transaction and confirm the connection was not closed before returning `False`.
+4. Otherwise insert the event into the `telemetry` hypertable.
+5. Update the corresponding device's latest state if the event timestamp is newer.
+6. Commit the outer transaction, confirm the connection was not closed, exit the pool connection context cleanly, and return `True`.
 
 ### Transactional Behavior
 
@@ -225,7 +226,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/tests simulator/tests
 ```
 
-All 263 tests (237 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
+All 278 tests (252 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
 
 ## 9. Live MQTT verification on 2026-12-13
 

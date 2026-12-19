@@ -24,7 +24,10 @@ from nexuscore_ingestion.repositories.quarantine import (
     reject_duplicate_json_keys,
     save_quarantine,
 )
-from nexuscore_ingestion.repositories.telemetry import save_telemetry
+from nexuscore_ingestion.repositories.telemetry import (
+    DeviceRegistryError,
+    save_telemetry,
+)
 from nexuscore_ingestion.schemas import TelemetryEvent
 
 
@@ -204,6 +207,13 @@ def process_telemetry(payload: bytes) -> ProcessingOutcome:
 
     try:
         stored = save_telemetry(event)
+    except DeviceRegistryError as exc:
+        logger.warning(
+            "Rejected telemetry event %s by device registry: %s",
+            event.event_id,
+            exc,
+        )
+        return _quarantine_invalid(payload, str(exc))
     except Exception:
         logger.exception("Failed to persist telemetry event %s", event.event_id)
         return ProcessingOutcome.PERSISTENCE_ERROR

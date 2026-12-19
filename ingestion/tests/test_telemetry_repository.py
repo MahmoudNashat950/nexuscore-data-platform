@@ -1,20 +1,34 @@
 import json
 from unittest.mock import ANY, Mock, call, patch
+from uuid import UUID
 
 import pytest
-from psycopg import OperationalError
+from psycopg import OperationalError, errors
 
 from nexuscore_ingestion.repositories import telemetry as telemetry_repository
+from nexuscore_ingestion.repositories.telemetry import DeviceRegistryError
 from nexuscore_ingestion.schemas import TelemetryEvent
+
+
+TENANT_UUID = UUID("550e8400-e29b-41d4-a716-446655440010")
+SITE_UUID = UUID("550e8400-e29b-41d4-a716-446655440020")
+DEVICE_UUID = UUID("550e8400-e29b-41d4-a716-446655440001")
+OTHER_DEVICE_UUID = UUID("550e8400-e29b-41d4-a716-446655440099")
+
+
+def _cursor(row):
+    cur = Mock()
+    cur.fetchone.return_value = row
+    return cur
 
 
 @pytest.fixture
 def event():
     return TelemetryEvent(
         event_id="550e8400-e29b-41d4-a716-446655440000",
-        device_id="550e8400-e29b-41d4-a716-446655440001",
-        tenant_id="TEN-001",
-        site_id="SITE-001",
+        device_id=str(DEVICE_UUID),
+        tenant_id=str(TENANT_UUID),
+        site_id=str(SITE_UUID),
         timestamp="2026-11-02T10:00:00Z",
         sequence_number=7,
         device_type="environmental_sensor",
@@ -27,12 +41,17 @@ def conn():
     with patch.object(telemetry_repository, "pool") as pool:
         connection = pool.connection.return_value.__enter__.return_value
         connection.closed = False
-        connection.execute.return_value.fetchone.return_value = (1,)
+        connection.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            _cursor((UUID("550e8400-e29b-41d4-a716-446655440000"),)),
+            _cursor(None),
+            _cursor(None),
+        ]
         connection._pool = pool
         yield connection
 
 
-def test_save_telemetry_persists_dedup_telemetry_and_state_after_contexts(conn, event):
+def test_save_telemetry_locks_registry_and_persists_after_contexts(conn, event):
     order = Mock()
     order.attach_mock(conn.execute, "execute")
     order.attach_mock(conn.transaction.return_value.__exit__, "tx_exit")
@@ -40,10 +59,14 @@ def test_save_telemetry_persists_dedup_telemetry_and_state_after_contexts(conn, 
 
     assert telemetry_repository.save_telemetry(event) is True
 
-    assert conn.execute.call_count == 3
-    dedup_sql, dedup_params = conn.execute.call_args_list[0].args
-    tel_sql, tel_params = conn.execute.call_args_list[1].args
-    state_sql, state_params = conn.execute.call_args_list[2].args
+    assert conn.execute.call_count == 4
+    reg_sql, reg_params = conn.execute.call_args_list[0].args
+    dedup_sql, dedup_params = conn.execute.call_args_list[1].args
+    tel_sql, tel_params = conn.execute.call_args_list[2].args
+    state_sql, state_params = conn.execute.call_args_list[3].args
+
+    assert "FROM public.devices" in reg_sql and "FOR SHARE" in reg_sql
+    assert reg_params == (event.device_id,)
 
     assert "INSERT INTO event_deduplication" in dedup_sql
     assert "ON CONFLICT (event_id) DO NOTHING" in dedup_sql
@@ -75,10 +98,12 @@ def test_save_telemetry_persists_dedup_telemetry_and_state_after_contexts(conn, 
     ]
 
 
-def test_save_telemetry_duplicate_commits_and_exits_pool_before_returning_false(
-    conn, event
-):
-    conn.execute.return_value.fetchone.return_value = None
+def test_save_telemetry_duplicate_same_device_commits_and_exits_pool(conn, event):
+    conn.execute.side_effect = [
+        _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+        _cursor(None),
+        _cursor((DEVICE_UUID,)),
+    ]
     order = Mock()
     order.attach_mock(conn.execute, "execute")
     order.attach_mock(conn.transaction.return_value.__exit__, "tx_exit")
@@ -86,20 +111,137 @@ def test_save_telemetry_duplicate_commits_and_exits_pool_before_returning_false(
 
     assert telemetry_repository.save_telemetry(event) is False
 
-    assert conn.execute.call_count == 1
-    assert order.mock_calls == [
-        call.execute(ANY, (event.event_id, event.device_id, event.timestamp)),
-        call.execute().fetchone(),
+    assert conn.execute.call_count == 3
+    assert order.mock_calls[-2:] == [
         call.tx_exit(None, None, None),
         call.pool_exit(None, None, None),
     ]
+
+
+def test_save_telemetry_duplicate_identity_conflict_raises_domain_error(conn, event):
+    conn.execute.side_effect = [
+        _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+        _cursor(None),
+        _cursor((OTHER_DEVICE_UUID,)),
+    ]
+
+    with pytest.raises(DeviceRegistryError, match="conflicts with registered device"):
+        telemetry_repository.save_telemetry(event)
+
+
+def test_save_telemetry_unknown_device_raises_domain_error(conn, event):
+    conn.execute.side_effect = [_cursor(None)]
+    with pytest.raises(DeviceRegistryError, match="Unknown device_id"):
+        telemetry_repository.save_telemetry(event)
+    assert conn.execute.call_count == 1
+
+
+@pytest.mark.parametrize("status", ["disabled", "retired"])
+def test_save_telemetry_inactive_device_raises_domain_error(conn, event, status):
+    conn.execute.side_effect = [
+        _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", status))
+    ]
+    with pytest.raises(DeviceRegistryError, match=f"lifecycle_status={status}"):
+        telemetry_repository.save_telemetry(event)
+    assert conn.execute.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "tenant_id, site_id, expected",
+    [
+        ("not-a-uuid", str(SITE_UUID), "Invalid tenant_id UUID"),
+        (str(TENANT_UUID), "not-a-uuid", "Invalid site_id UUID"),
+        ("550e8400-e29b-41d4-a716-446655440098", str(SITE_UUID), "Registered scope mismatch"),
+        (str(TENANT_UUID), "550e8400-e29b-41d4-a716-446655440098", "Registered scope mismatch"),
+    ],
+)
+def test_save_telemetry_scope_mismatch_raises_domain_error(
+    conn, event, tenant_id, site_id, expected
+):
+    bad = event.model_copy(update={"tenant_id": tenant_id, "site_id": site_id})
+    with pytest.raises(DeviceRegistryError, match=expected):
+        telemetry_repository.save_telemetry(bad)
+
+
+def test_save_telemetry_device_type_mismatch_raises_domain_error(conn, event):
+    conn.execute.side_effect = [
+        _cursor((TENANT_UUID, SITE_UUID, "hvac", "active"))
+    ]
+    with pytest.raises(DeviceRegistryError, match="Device type mismatch"):
+        telemetry_repository.save_telemetry(event)
+
+
+@pytest.mark.parametrize("constraint", ["fk_event_deduplication_device", "fk_telemetry_device"])
+def test_confirmed_device_fk_violation_raises_domain_error(conn, event, constraint):
+    fk_error = errors.ForeignKeyViolation("missing device")
+    with patch.object(type(fk_error), "diag", new=Mock(constraint_name=constraint)):
+        conn.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            fk_error,
+            _cursor(None),  # fresh lookup confirms device is absent
+        ]
+        with pytest.raises(DeviceRegistryError, match="Unknown device_id"):
+            telemetry_repository.save_telemetry(event)
+
+
+def test_ambiguous_fk_violation_or_failed_recheck_propagates(conn, event):
+    fk_error = errors.ForeignKeyViolation("other fk")
+    with patch.object(type(fk_error), "diag", new=Mock(constraint_name="fk_other")):
+        conn.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            fk_error,
+        ]
+        with pytest.raises(errors.ForeignKeyViolation):
+            telemetry_repository.save_telemetry(event)
+
+    present_fk = errors.ForeignKeyViolation("race")
+    with patch.object(
+        type(present_fk),
+        "diag",
+        new=Mock(constraint_name="fk_event_deduplication_device"),
+    ):
+        conn.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            present_fk,
+            _cursor((1,)),  # device still present -> do not misclassify
+        ]
+        with pytest.raises(errors.ForeignKeyViolation):
+            telemetry_repository.save_telemetry(event)
+
+    recheck_error = errors.ForeignKeyViolation("missing?")
+    with patch.object(
+        type(recheck_error),
+        "diag",
+        new=Mock(constraint_name="fk_event_deduplication_device"),
+    ):
+        conn.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            recheck_error,
+            OperationalError("recheck failed"),
+        ]
+        with pytest.raises(OperationalError, match="recheck failed"):
+            telemetry_repository.save_telemetry(event)
+
+
+def test_unconfirmable_duplicate_raises_operational_error(conn, event):
+    conn.execute.side_effect = [
+        _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+        _cursor(None),
+        _cursor(None),
+    ]
+    with pytest.raises(OperationalError, match="could not be confirmed"):
+        telemetry_repository.save_telemetry(event)
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
 @pytest.mark.parametrize("stage", ["tx_exit", "pool_exit"])
 def test_save_telemetry_context_exit_failure_propagates(conn, event, duplicate, stage):
     if duplicate:
-        conn.execute.return_value.fetchone.return_value = None
+        conn.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            _cursor(None),
+            _cursor((DEVICE_UUID,)),
+        ]
     failure = OperationalError(f"{stage} failed")
     target = (
         conn.transaction.return_value.__exit__
@@ -119,7 +261,11 @@ def test_save_telemetry_closed_connection_cannot_confirm_outcome(
     conn, event, duplicate
 ):
     if duplicate:
-        conn.execute.return_value.fetchone.return_value = None
+        conn.execute.side_effect = [
+            _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+            _cursor(None),
+            _cursor((DEVICE_UUID,)),
+        ]
 
     def disconnect(*args):
         conn.closed = True
@@ -132,7 +278,11 @@ def test_save_telemetry_closed_connection_cannot_confirm_outcome(
 
 def test_save_telemetry_execute_failure_propagates_with_rollback(conn, event):
     failure = OperationalError("insert failed")
-    conn.execute.side_effect = [conn.execute.return_value, failure]
+    conn.execute.side_effect = [
+        _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
+        _cursor((event.event_id,)),
+        failure,
+    ]
 
     with pytest.raises(OperationalError) as caught:
         telemetry_repository.save_telemetry(event)

@@ -45,8 +45,8 @@ After activation use the following queue as the actionable overlay to the origin
 | V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | IMPLEMENTED / INTEGRATION_PENDING | `telemetry.py` exits outer `conn.transaction()`, checks `conn.closed`, and exits `pool.connection()` before returning insert or duplicate; 220 mocked unit tests pass (194 ingestion, 26 simulator); independent reviewer `d95e90ee` PASS; live DB integration pending |
 | V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | IMPLEMENTED / INTEGRATION_PENDING | Single reconnect owner (`reconnect_on_failure=False`), generation & per-session latch, bounded DB/MQTT timeouts, interruptible exponential jitter backoff (overflow-safe), pre-SUBACK QoS 1 buffering & FIFO drain, QoS 0 downgrade/auth/schema/session-loss fail-closed, graceful `SIGINT`/`SIGTERM` shutdown; 243 mocked unit tests pass; independent reviewer `6b2b973f` PASS after fixing 4 findings; live broker/DB tests pending |
 | V2-03 | DQ-011 duplicate keys (Order 09 implementation) | IMPLEMENTED / INTEGRATION_PENDING | Shared `reject_duplicate_json_keys` / `DuplicateJsonKeyError` in `quarantine.py` & `mqtt_subscriber.py` (caught before `ValueError`), lossless Base64 wrap + `NULL` metadata UUIDs, scalar & invalid legacy Base64 tests; 263 mocked unit tests pass; independent reviewer `759db6dc` PASS; live DB verification pending |
-| V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | IN_PROGRESS | Typed domain outcome with transactional registry validation; avoid TOCTOU on lifecycle/scope checks; inspect actual FK constraints and lock/transaction semantics. Do not use an ambiguous error as proof; failed lookup stays unresolved. Test inactive, mismatch, duplicate identity conflicts, real FK and concurrent changes; quarantine failure enters recovery, no ACK. If duplicate policy conflicts with existing event_id contract, do not silently change dedup semantics; record distinct blocker. |
-| V2-05 | REL-007 unexpected topics (Order 05) | After reviewed recovery + quarantine handling | Exact bytes, no valid-path telemetry, no ACK on failure, obsolete subscription fixtures, no destructive broker changes. |
+| V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | IMPLEMENTED / INTEGRATION_PENDING | `telemetry.py` locks `public.devices` (`FOR SHARE`), validates active lifecycle, canonical `(tenant_id, site_id)` UUID scope, `device_type`, and same-device duplicate `event_id` (quarantining conflicts/unknown/inactive via `DeviceRegistryError` before ACK); confirmed-FK recheck without misclassifying ambiguous errors; 278 mocked unit tests pass; independent reviewer `99c9d4c1` PASS WITH NOTES (all polish notes applied); live DB verification pending |
+| V2-05 | REL-007 unexpected topics (Order 05) | IN_PROGRESS | Exact bytes, no valid-path telemetry, no ACK on failure, obsolete subscription fixtures, no destructive broker changes. |
 | V2-06 | QA-008 disposable DB capability (Order 10) | Runtime diagnostics READY; live tests conditional | Check WSL distro/context and Docker CLI/socket availability read-only. If missing, record exact blocker and owner-side fix; do not install Docker, enable services, elevate, change permissions or connect to existing DB. If available, use explicit isolated disposable project/DB, unique ports and volumes, verify target before every DB test. No existing volumes/containers touched. Real commit, FK, quarantine, rollback, dedup, cross-tenant and migration tests. |
 | V2-07 | QA-009–011 (Orders 11/12) | After relevant implementation + verified isolated runtime | Real broker + DB failure injection, session loss, ACK interruption, retry, retained redelivery, E2E and bounded 100-device workload with exact revision, counts and caveats. Never treat mocked tests as live proof. |
 | V2-08 | DB-012 runner (Order 16 implementation) | After reviewed local recovery + registry/duplicate fixes; real DB acceptance requires V2-06 | Runner-only changes and test fixtures; immutable baseline, checksum/ordering, atomic rollback, advisory-lock concurrency, fresh/upgrade/idempotency tests. No new production schema script or live migration. Actual schema evolution still gated by GATE-PR and approved content. |
@@ -164,14 +164,14 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | V2-04: DQ-007 / ING-010–011 transactional registry validation & unknown-device quarantine |
-| State | IN_PROGRESS (V2-03 locally verified and independently reviewed PASS) |
-| Expected HEAD | `8c6beeabc3014070ea20c29a555115d2c07e7b3c` (prior to V2-03 commit) |
+| Active task | V2-05: REL-007 unexpected topic disposition |
+| State | IN_PROGRESS (V2-04 locally verified and independently reviewed PASS WITH NOTES) |
+| Expected HEAD | `dc48e1bc29c7f9e76fa15234b62855f91177cd98` (prior to V2-04 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `V2-03` implementation, tests, docs, and roadmap staged for commit |
-| Last regression | 263 passed in 2.27s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Last review | `V2-03` independent reviewer `759db6dc` — PASS |
-| Next task | V2-04 (`DQ-007 / ING-010–011`), then V2-05 (`REL-007`), V2-08 (`DB-012`), V2-09 (`ANA-001–002`) |
+| Working tree | `V2-04` implementation, tests, docs, and roadmap staged for commit |
+| Last regression | 278 passed (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
+| Last review | `V2-04` independent reviewer `99c9d4c1` — PASS WITH NOTES (all 3 polish notes applied) |
+| Next task | V2-05 (`REL-007` unexpected topics), then V2-08 (`DB-012`), V2-09 (`ANA-001–002`) |
 | Remote publication | NOT AUTHORIZED |
 | Known blocker | `V2-06` read-only WSL2 check (`Ubuntu-Recovery`, `6.6.114.1-microsoft-standard-WSL2`): `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto` all missing; live DB/broker integration pending owner runtime enablement. External/academic decisions remain pending. |
 | Interrupted work | None |
@@ -487,9 +487,32 @@ Tests (commands, results, limitations):
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 263 passed in 2.27s (237 ingestion, 26 simulator; mocked DB/MQTT).
 - Limitation: Real PostgreSQL JSONB verification deferred to V2-06 runtime availability.
 Reviewer (independent or self-review) and verdict: Independent isolated read-only reviewer subagent (conversation 759db6dc-0835-418c-b7a1-a69449b87b08) — PASS (263 passed in 2.32s).
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): dc48e1bc29c7f9e76fa15234b62855f91177cd98 (recorded in V2-04 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: Live PostgreSQL integration pending V2-06; local review passed so V2-04 is eligible.
 Next eligible task: V2-04 (DQ-007 / ING-010–011 transactional registry validation and unknown-device quarantine).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-19T22:25:00+02:00
+Task ID and status: V2-04 (DQ-007 / ING-010–011) — IMPLEMENTED / INTEGRATION_PENDING
+Base HEAD / branch: dc48e1bc29c7f9e76fa15234b62855f91177cd98 / feature/mqtt-subscriber
+Scope and acceptance criteria: Transactional `FOR SHARE` device registry validation (unknown, inactive, canonical UUID scope mismatch, device_type mismatch, cross-device duplicate event_id collision) routing exact bytes to durable quarantine before ACK; confirmed-FK recheck without misclassifying ambiguous errors; quarantine failure enters HIGH-01 recovery without ACK.
+Changed files / actual diff:
+- ingestion/src/nexuscore_ingestion/repositories/telemetry.py (added `DeviceRegistryError`, `_parse_scope_uuid`, `_confirm_device_missing`, transactional `FOR SHARE` registry check, cross-device duplicate check)
+- ingestion/src/nexuscore_ingestion/mqtt_subscriber.py (caught `DeviceRegistryError` in `process_telemetry` -> `_quarantine_invalid`)
+- ingestion/tests/test_telemetry_repository.py (22 unit tests covering active insert, same-device dedup, cross-device dedup conflict, unconfirmable dedup, unknown/disabled/retired, scope/type mismatch, confirmed/ambiguous/failed FK recheck)
+- ingestion/tests/test_mqtt_subscriber.py (updated transaction fixture with UUID scope; added `DeviceRegistryError` quarantine-before-ACK and failure-latch tests)
+- docs/unknown-device-policy.md & docs/telemetry-ingestion.md (updated status, processing flow, and test count)
+- PROJECT_ROADMAP.md (recorded dc48e1b SHA and V2-04 status)
+Tests (commands, results, limitations):
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 278 passed (252 ingestion, 26 simulator; mocked DB/MQTT).
+- Limitation: Real PostgreSQL FK/lock concurrency verification deferred to V2-06 runtime availability.
+Reviewer (independent or self-review) and verdict: Independent isolated read-only reviewer subagent (conversation 99c9d4c1-fc99-4409-9fd6-a934cc98d8c0) — PASS WITH NOTES (all 3 polish notes applied and verified).
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Live PostgreSQL integration pending V2-06; local review passed so V2-05 is eligible.
+Next eligible task: V2-05 (REL-007 unexpected topic disposition).
 Push or merge performed: NO
 ```

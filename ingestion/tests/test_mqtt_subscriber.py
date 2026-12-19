@@ -195,8 +195,8 @@ def telemetry():
     return {
         "event_id": "550e8400-e29b-41d4-a716-446655440000",
         "device_id": "550e8400-e29b-41d4-a716-446655440001",
-        "tenant_id": "TEN-001",
-        "site_id": "SITE-001",
+        "tenant_id": "550e8400-e29b-41d4-a716-446655440010",
+        "site_id": "550e8400-e29b-41d4-a716-446655440020",
         "timestamp": "2026-11-02T10:00:00Z",
         "sequence_number": 1,
         "device_type": "environmental_sensor",
@@ -424,19 +424,45 @@ def test_callback_latches_and_blocks_further_deliveries_after_database_failure(
 
 @pytest.fixture
 def transaction():
+    from uuid import UUID
+
+    def cur(row):
+        m = Mock()
+        m.fetchone.return_value = row
+        return m
+
     with patch.object(telemetry_repository, "pool") as pool:
         conn = pool.connection.return_value.__enter__.return_value
         conn.closed = False
-        conn.execute.return_value.fetchone.return_value = (1,)
+        reg_row = (
+            UUID("550e8400-e29b-41d4-a716-446655440010"),
+            UUID("550e8400-e29b-41d4-a716-446655440020"),
+            "environmental_sensor",
+            "active",
+        )
+        conn.execute.side_effect = [
+            cur(reg_row),
+            cur((UUID("550e8400-e29b-41d4-a716-446655440000"),)),
+            cur(None),
+            cur(None),
+        ]
+        conn._reg_row = reg_row
+        conn._cur = cur
         conn._pool = pool
         yield conn.transaction.return_value
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
 def test_ack_waits_for_transaction_and_pool_exit(client, message, transaction, duplicate):
+    from uuid import UUID
+
     conn = telemetry_repository.pool.connection.return_value.__enter__.return_value
     if duplicate:
-        conn.execute.return_value.fetchone.return_value = None
+        conn.execute.side_effect = [
+            conn._cur(conn._reg_row),
+            conn._cur(None),
+            conn._cur((UUID("550e8400-e29b-41d4-a716-446655440001"),)),
+        ]
     order = Mock()
     order.attach_mock(transaction.__exit__, "commit")
     order.attach_mock(telemetry_repository.pool.connection.return_value.__exit__, "pool_exit")
@@ -456,9 +482,15 @@ def test_ack_waits_for_transaction_and_pool_exit(client, message, transaction, d
 def test_uncertain_telemetry_outcome_skips_ack(
     client, message, transaction, duplicate, failure
 ):
+    from uuid import UUID
+
     conn = telemetry_repository.pool.connection.return_value.__enter__.return_value
     if duplicate:
-        conn.execute.return_value.fetchone.return_value = None
+        conn.execute.side_effect = [
+            conn._cur(conn._reg_row),
+            conn._cur(None),
+            conn._cur((UUID("550e8400-e29b-41d4-a716-446655440001"),)),
+        ]
     if failure == "commit":
         transaction.__exit__.side_effect = OperationalError("commit failed")
     elif failure == "pool_exit":
@@ -680,3 +712,30 @@ def test_duplicate_json_key_quarantines_before_ack(
         assert client.user_data_get().failed is True
     else:
         assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
+
+
+@pytest.mark.parametrize("quarantine_fails", [False, True])
+def test_device_registry_rejection_quarantines_before_ack(
+    client, message, quarantine_conn, save, quarantine_fails
+):
+    save.side_effect = telemetry_repository.DeviceRegistryError("Unknown device_id")
+    commit = quarantine_conn.transaction.return_value.__exit__
+    if quarantine_fails:
+        commit.side_effect = OperationalError("quarantine commit failed")
+    order = Mock()
+    order.attach_mock(commit, "commit")
+    order.attach_mock(client.ack, "ack")
+
+    client.on_message(client, client.user_data_get(), message)
+
+    quarantine_conn.execute.assert_called_once()
+    stored_payload = json.loads(quarantine_conn.execute.call_args.args[1][2])
+    assert stored_payload == json.loads(message.payload)
+    assert "Unknown device_id" in quarantine_conn.execute.call_args.args[1][3]
+    if quarantine_fails:
+        assert order.mock_calls == [call.commit(None, None, None)]
+        assert client.user_data_get().failed is True
+        client.disconnect.assert_called_once_with()
+    else:
+        assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
+        assert client.user_data_get().failed is False
