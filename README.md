@@ -18,7 +18,8 @@ realistic smart-building telemetry.
 - MQTT / Mosquitto — Device messaging (Docker Compose)
 - PostgreSQL + TimescaleDB — Telemetry, metadata, and quarantine storage (Docker Compose)
 - Docker Compose — Local infrastructure (`infrastructure/docker-compose.yml`)
-- Planned (placeholder directories, not yet implemented) — Backend APIs (`backend/`), AI (`ai/`)
+- Planned (placeholder directories, not yet implemented) — Backend APIs (`backend/`)
+- Offline AI Engineering Scaffold (`ai/`, pure Python stdlib; `PENDING DEC-AI-01..08`, zero live inference)
 - Standalone Simulated Demo — Executive & Operations Dashboard (`dashboard/`, disposable TimescaleDB stack `infrastructure/docker-compose.demo.yml`)
 
 ## Current Progress
@@ -30,11 +31,13 @@ realistic smart-building telemetry.
 - [x] POC building and device provisioning
 - [x] Device simulator
 - [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; TimescaleDB chunk-prefixed FK fix committed; live PostgreSQL/TimescaleDB & Mosquitto integration verified in DE-02 and DE-03)
-- [x] Internal read-only historical & latest telemetry queries (`analytics/readings.py`; live DB verified in DE-02)
+- [x] Internal read-only historical, latest, health/lag, and POC domain analytics (`analytics/readings.py`, `analytics/metrics.py`, `analytics/domain_metrics.py`; live DB verified)
 - [x] Standalone Simulated Dashboard Demo (`dashboard/` + `infrastructure/docker-compose.demo.yml`; clearly labeled simulated data, loopback-only `127.0.0.1:8080`, zero Software Backend integration)
 - [x] Live MQTT broker integration & sustained 100-device workload (`DE-03` / `V2-07`: 300 events at `9.99 events/s`, zero loss, in disposable QA stack)
+- [x] Candidate `v2.0` integration contracts & handoff specs (`contracts_v2.py`, `docs/integration-contracts-and-migration-004-spec.md`, `docs/de05-policies-and-operations-design.md`, `docs/graduation-readiness-and-demo-guide.md`, `docs/pr-11-readiness-summary.md`)
+- [x] Offline AI dataset, causal features & baseline scaffold (`ai/`, pure stdlib; **pending academic approval `DEC-AI-01..08`**)
 - [ ] Backend APIs (production `API-001–007` remains blocked on `DEC-DE-09` / `DEC-SW-07`)
-- [ ] Data retention activation (`DEC-DE-04`) and AI modeling (`AI-00`)
+- [ ] Data retention activation (`DEC-DE-04`), offline scheduler (`OPS-002`), and persisted alerts (`DEC-DE-08`)
 
 ## Getting Started
 
@@ -121,17 +124,17 @@ unset DEMO_POSTGRES_PASSWORD
 
 ### Automated Tests and Limitations
 
-Run the isolated unit test suite (337 mocked tests across `ingestion/tests`,
-`simulator/tests`, `analytics/tests`, and `dashboard/tests`) from the
-repository root without a running broker or database:
+Run the isolated unit test suite (354 mocked tests across `ingestion/tests`,
+`simulator/tests`, `analytics/tests`, `dashboard/tests`, and `ai/tests`) from
+the repository root without a running broker or database:
 
 ```bash
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir \
-  ingestion/tests simulator/tests analytics/tests dashboard/tests
+  ingestion/tests simulator/tests analytics/tests dashboard/tests ai/tests
 ```
 
 Current limitations:
 - Automatic data-retention policies for `telemetry`, `event_deduplication`, and `telemetry_quarantine` are design targets only and are not yet implemented (`DEC-DE-04`).
-- Live PostgreSQL/TimescaleDB integration tests (`DE-02` / `V2-06`, 15 tests) and live Mosquitto + TimescaleDB E2E/recovery/100-device sustained workload tests (`DE-03` / `V2-07`, 4 tests) pass in the disposable QA stack (`infrastructure/docker-compose.test.yml`); combined suite `356 passed in 36.90s`.
+- 20 live integration tests (`DE-02` / `V2-06`: 11 DB + 4 analytics; `analytics/tests/test_metrics_integration.py`: 1 live metrics/domain test; `DE-03` / `V2-07`: 4 live Mosquitto E2E/recovery/100-device workload tests) pass in the disposable QA stack (`infrastructure/docker-compose.test.yml`).
 - In-process MQTT session continuity tracking detects session loss across reconnects within one process run, not across full process restarts.

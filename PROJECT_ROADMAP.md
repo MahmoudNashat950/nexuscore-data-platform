@@ -75,20 +75,20 @@ At every iteration choose the first eligible task, or another independent READY 
 | **DE-02** | `V2-06` (`QA-008`) | `DONE` | Docker Desktop WSL2 integration enabled | Disposable real PostgreSQL `17.6` / TimescaleDB `2.23.0` integration suite (`infrastructure/docker-compose.test.yml`, zero host DB port, `tmpfs`) — 15/15 passed (`d9ee79c`), plus TimescaleDB chunk-prefixed FK compatibility fix (`c5a8c34`). |
 | **DE-03** | `V2-07` (`QA-009–011`) | `DONE` | `DE-02` + disposable Mosquitto | Disposable `qa-mosquitto` + `qa-timescaledb` E2E, unexpected-topic quarantine, persistent-session recovery, and 100-device 300-event sustained workload (`30.02s`, `9.99 events/s`, zero loss) — 4/4 passed (`c8a0579`); full combined suite `356 passed in 36.90s`. |
 | **DE-DEMO** | Standalone Dashboard Demo | `DONE` (Simulated Data) | `DE-02` + loopback `127.0.0.1:8080` | Executive/operations dashboard (`dashboard/` + `infrastructure/docker-compose.demo.yml`) with persistent `SIMULATED DEMO DATA` disclaimer, read-only SQL queries, rule-based non-AI insights, SVG trends, building/room views, quarantine monitor, and searchable device table (`73aa573`, `7b9847b`, `d2affd6`, `9ef5e34`). Live-verified end-to-end on `http://127.0.0.1:8080`. |
-| **DE-04** | `GATE-PR` (`DEC-DE-10`) | `BLOCKED` (Merge Auth) | Owner PR review & merge approval | Branch `feature/mqtt-subscriber` pushed to `origin` through `c8a0579` (no force-push/merge performed). PR review/merge requires explicit owner approval. |
-| **DE-05** | `DEC-DE-04` / `05` / `08` | `BLOCKED` (DE Policy) | `DE-02` + DE owner policy | Retention activation (`DEC-DE-04`), offline-transition scheduler (`OPS-002`), persistent cross-restart continuity marker, and `alerts` (`DEC-DE-08`). |
+| **DE-04** | `GATE-PR` (`DEC-DE-10`) | `BLOCKED` (Merge Auth) | Owner PR review & merge approval | PR #11 readiness pack documented in `docs/pr-11-readiness-summary.md`; branch `feature/mqtt-subscriber` pushed to `origin` through `bd90f8d` (no force-push/merge performed). PR merge requires explicit owner approval. |
+| **DE-05** | `DEC-DE-04` / `05` / `08` | `BLOCKED` (DE Policy) | DE owner policy & schema approval | Formal policy designs & test plans documented in `docs/de05-policies-and-operations-design.md`. Automated retention (`DEC-DE-04`), offline-transition scheduler (`OPS-002`), persistent cross-restart continuity marker, and `alerts` (`DEC-DE-08`) remain unimplemented/blocked. |
 
 ### Track B — Software Team / Joint Contract-Gated Tasks
 
 | Task ID | Maps To | Status | Dependencies | Scope & Acceptance Criteria |
 |---|---|---|---|---|
-| **INT-00** | `DEC-SW-01..06`, `DEC-INT-01`, `DEC-V3-01..04` | `BLOCKED` (Joint Sign-Off) | Software Team & owner decisions | Formal joint contract sign-off on authoritative backend release/automation DB, read-only metadata sync interface, tenancy/building scoping, `Entities.Domain`/`Features` vocabulary, telemetry transport, observation provenance, multi-room attribution, and `DEC-V3-01`–`04`. |
-| **INT-01** | `GAP-01`, `GAP-02`, `GAP-04` | `BLOCKED` (Contract + `DE-04`) | `INT-00`, `DE-02`, `DE-04` | Migration `004` (`Device → Entity → Room → Telemetry`, separating `device_type` vs `entity_domain`, source-scoped POC preservation, 3-transaction `metadata_sync_runs` audit, `entity_state` provenance/skew guards) — **proposed only, not created or executed**. |
-| **INT-02** | `INT-002`, `INT-012` | `BLOCKED` (`INT-00` + `INT-01`) | `INT-00`, `INT-01` | Standalone read-only Metadata Sync service (complete-snapshot & mass-retirement guards, dangling `room_entities` handling, zero auth/PII/`EndpointFields`). |
-| **INT-03** | `ING-012`, `INT-004`, `INT-008` | `BLOCKED` (`INT-00` + `INT-01`) | `INT-00`, `INT-01` | Versioned `v2.0` Entity-aware telemetry ingestion coexisting with `v1.0` POC simulator. |
+| **INT-00** | `DEC-SW-01..06`, `DEC-INT-01`, `DEC-V3-01..04` | `BLOCKED` (Joint Sign-Off) | Software Team & owner decisions | Handoff specification prepared in `docs/integration-contracts-and-migration-004-spec.md`; formal joint sign-off still pending on backend release, metadata API, tenancy/building scoping, `Entities.Domain`/`Features`, transport, provenance, multi-room attribution, and `DEC-V3-01`–`04`. |
+| **INT-01** | `GAP-01`, `GAP-02`, `GAP-04` | `BLOCKED` (Contract + `DE-04`) | `INT-00`, `DE-02`, `DE-04` | Migration `004` outline documented in `docs/integration-contracts-and-migration-004-spec.md` — **proposed only, not created or executed**. |
+| **INT-02** | `INT-002`, `INT-012` | `BLOCKED` (`INT-00` + `INT-01`) | `INT-00`, `INT-01` | Standalone candidate Pydantic v2 snapshot models in `ingestion/src/nexuscore_ingestion/contracts_v2.py` (`2507cf1`); sync service not implemented pending `INT-00`/`INT-01`. |
+| **INT-03** | `ING-012`, `INT-004`, `INT-008` | `BLOCKED` (`INT-00` + `INT-01`) | `INT-00`, `INT-01` | Candidate `TelemetryEventV2` contract in `contracts_v2.py` (`2507cf1`, not wired into live `v1.0` subscriber). |
 | **INT-04** | `INT-006`, `INT-007`, `QA-012` | `BLOCKED` (`INT-00` + `INT-03`) | `INT-00`, `INT-02`, `INT-03` | Approved operational telemetry transport adapter & staging E2E (`QA-012`). |
-| **INT-05** | `ANA-003–010`, `API-001–007` | `BLOCKED` (`DEC-SW-06/07/08`, `DEC-DE-09`) | `INT-01`, `INT-02`, `INT-03` | Entity/multi-room analytics & approved analytical API (`DEC-SW-06/07/08`, `DEC-DE-09`). |
-| **AI-00** | `DEC-AI-01..08`, `AI-002+` | `BLOCKED` (Academic Approval) | `DEC-AI-01..08` | Academic/team-approved AI dataset, feature, baseline, and model pipeline. |
+| **INT-05** | `ANA-003–010`, `API-001–007` | `PARTIAL` (POC Analytics Done; API/Multi-Room `BLOCKED`) | `DEC-SW-06/07/08`, `DEC-DE-09` | Isolated POC `ANA-003–010` implemented & live-DB verified (`analytics/domain_metrics.py`, `7c202fa`, `bd90f8d`). Multi-room attribution (`DEC-SW-06`) and production analytical API (`API-001–007`) remain `BLOCKED`. |
+| **AI-00** | `DEC-AI-01..08`, `AI-002+` | `PARTIAL` (Offline Scaffold; Approval `BLOCKED`) | `DEC-AI-01..08` | Pure-stdlib reproducible offline dataset, causal features, and Persistence/Seasonal Naive/Ridge benchmark scaffold in `ai/` (`6768e14`). Final objective, live inference, and model acceptance remain `BLOCKED` on `DEC-AI-01`–`08`. |
 
 ### Four Additional Unresolved Design Decisions (`DEC-V3-01`–`DEC-V3-04`)
 
@@ -162,17 +162,17 @@ The following queue is a proposed engineering plan, not a university-approved sc
 | 18 | ING-012 / INT-004,008: versioned Entity-aware event contract | BLOCKED | Identity and schema approvals | Legacy Device-only events coexist with new Entity events; valid parent linkage, event identity, timestamp and provenance |
 | 19 | INT-006–007,011 / QA-012: operational telemetry integration | BLOCKED | Approved transport and contract | WebSocket adapter or approved alternative; distinguish optimistic and physical observations; document non-replayable gaps; contract tests; no Software Team modifications |
 | 20 | OPS-002–003,005: offline detection and connectivity history | PROPOSED | Approved freshness thresholds, time semantics, migration if history | Distinguish event time/receipt time, offline/recovery transitions and driver connectivity; tests for late events |
-| 21 | OPS-004, DQ-008, ANA-011: ingestion health and data-quality metrics | PROPOSED | Defined counters/denominators; recovery outcomes | Observe processing, rejections, duplicates, lag and recovery state; test counter consistency |
-| 22 | DB-013–015: retention | BLOCKED | Approved raw/dedup/quarantine windows, replay policy, migration design | Retention respects late arrivals, dedup replay window and quarantine preservation holds; disposable DB tests only |
-| 23 | DB-016 / OPS-006–007: alerts | PROPOSED | Approved alert scope/lifecycle and migrations | Scoped severity, dedup, acknowledgement and resolution; no external notifications without approval |
-| 24 | ANA-001–002: historical and latest readings | DONE (design only) | Existing storage; define timestamps/units/result bounds | `docs/analytics-readings-design.md` specifies `[start_time, end_time)` bounded ordered queries, `(timestamp, event_id)` pagination, tenant isolation, computed freshness semantics (`never_seen`/`fresh`/`stale`), implicit POC units, test plan, and no unapproved API exposure; implementation awaits separate approval |
-| 25 | ANA-003–010: location, energy, occupancy, environment, HVAC and downtime analytics | PROPOSED | Metric definitions, relevant identity/monitoring; simulator-only work can be isolated | Room dedup rules, coverage/missing data, meter resets, units and reproducible metrics |
+| 21 | OPS-004, DQ-008, ANA-011: ingestion health and data-quality metrics | DONE | Defined counters/denominators; recovery outcomes | Implemented `analytics/metrics.py` (`c2fdf39`) + live TimescaleDB test (`bd90f8d`); read-only tx, lag percentiles, quarantine breakdown, exact counter consistency |
+| 22 | DB-013–015: retention | BLOCKED (design documented) | Approved raw/dedup/quarantine windows, replay policy, migration design | Policy & test plan documented in `docs/de05-policies-and-operations-design.md`; activation remains `BLOCKED` on `DEC-DE-04` |
+| 23 | DB-016 / OPS-006–007: alerts | BLOCKED (design documented) | Approved alert scope/lifecycle and migrations | Lifecycle/dedup design documented in `docs/de05-policies-and-operations-design.md`; table & scheduler remain `BLOCKED` on `DEC-DE-08` |
+| 24 | ANA-001–002: historical and latest readings | DONE | Existing storage; define timestamps/units/result bounds | Implemented `analytics/readings.py` (`5981473`) + 4 live TimescaleDB tests verified (`d9ee79c`, `bd90f8d`) |
+| 25 | ANA-003–010: location, energy, occupancy, environment, HVAC and downtime analytics | DONE (POC isolated) | Metric definitions, relevant identity/monitoring; simulator-only work can be isolated | Implemented `analytics/domain_metrics.py` (`7c202fa`) + live TimescaleDB test (`bd90f8d`); reset-safe kWh, room-dedup occupancy, feeder/end-use separation, `air_quality="unknown"`, coverage & gaps. Multi-room attribution awaits `DEC-SW-06` |
 | 26 | API-001–007: analytical API | BLOCKED | API ownership, authorization and metric contract agreement | Read-only endpoints, bounded queries, scope isolation, documented schemas, test clients; FastAPI is a candidate not mandatory |
 | 27 | AI-001: AI objective and evaluation plan | DONE (design only) | Academic/team approval for final model | `docs/ai-objective-and-evaluation-plan.md` selects short-horizon energy forecasting (primary) vs contextual anomaly detection (alternative), excludes predictive maintenance without fault data, defines dataset/anti-leakage, baselines, metrics, chronological evaluation, synthetic limits, and `DEC-AI-01`–`08` gates |
-| 28 | AI-002–003 / SIM-012: dataset and feature engineering | PROPOSED | Approved AI objective, data generation/evaluation plan | Reproducible dataset versions, realistic anomalies or temporal variation, leakage prevention, repeatable fixtures |
+| 28 | AI-002–003 / SIM-012: dataset and feature engineering | PARTIAL (offline scaffold) | Approved AI objective, data generation/evaluation plan | Pure-stdlib reproducible snapshots, SHA-256 checksums, purge-gap chronological split, causal anti-leakage features, and Persistence/Seasonal Naive/Ridge baselines in `ai/` (`6768e14`); final objective/dataset approval awaits `DEC-AI-01`–`08` |
 | 29 | AI-004/005,008–010 / QA-013 / API-008: selected model and inference | BLOCKED | Approved use case (anomaly detection OR energy forecasting initially), dataset and API contract if needed | Baseline comparison, held-out evaluation, model version/provenance, reproducible inference, documented limitations |
-| 30 | UI-001–007 / OPS-008: visualization and application integration | BLOCKED | Dashboard ownership, approved API/authorization; model only for AI views | Live vs stale, history, meaningful charts, scope protection; no duplication of Software Team frontend |
-| 31 | INF-008–009 / DEV-003: graduation readiness and deployment | PROPOSED | Approved demonstration scope/environment and security requirements | Reproducible launch, isolated end-to-end proof, setup/recovery guide, architecture, test report, demo and academic deliverables |
+| 30 | UI-001–007 / OPS-008: visualization and application integration | PARTIAL (simulated demo DONE) | Dashboard ownership, approved API/authorization; model only for AI views | Standalone simulated executive dashboard (`dashboard/`, `infrastructure/docker-compose.demo.yml`) live-verified (`73aa573`, `7b9847b`, `d2affd6`, `9ef5e34`). Production auth-backed UI/integration remains `BLOCKED` on `DEC-SW-07/08` |
+| 31 | INF-008–009 / DEV-003: graduation readiness and deployment | DONE (docs & demo) | Approved demonstration scope/environment and security requirements | Reproducible launch, isolated E2E proof, setup/demo guide (`docs/graduation-readiness-and-demo-guide.md`), PR #11 readiness pack (`docs/pr-11-readiness-summary.md`), honest limitations documented |
 
 Other discovered candidates remain PROPOSED or DEFERRED, not implicitly approved: SIM-013 (Entity simulation), DQ-009–010 (quarantine replay, semantic validation), ANA-012–013 (continuous aggregates, automation analytics), AI-006–007,011 (predictive maintenance, occupancy prediction, monitoring/retraining), DEV-004 (deployment workflow), EXT-001–006 (Kafka, Spark, Prometheus, Grafana, Azure, model management), POT-001–007 (export, reports, backfill, backup, notifications, hardware-in-loop, catalog). SW-001–023 are external observations/dependencies, never implementation assignments for this repo. Agent Bridge, Airflow, Kubernetes and other unneeded infrastructure remain deferred.
 
@@ -200,16 +200,16 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | Autonomous delivery completed for Standalone Dashboard Demo, `DE-02`, and `DE-03`; remaining items are policy/external/academic gates |
-| State | `DE-01`, `DE-02`/`V2-06`, `DE-03`/`V2-07`, `V2-01`–`05`, `V2-08`–`09`, and `DE-DEMO` DONE; `DE-04` (merge), `DE-05`, Track B (`INT-00`–`05`), and `AI-00` remain `BLOCKED` |
-| Expected HEAD | `c8a0579` (prior to this roadmap/README sync commit) |
+| Active task | All independently implementable roadmap work complete; remaining items are external/policy/academic gates |
+| State | `DE-01`, `DE-02`/`V2-06`, `DE-03`/`V2-07`, `DE-DEMO`, `OPS-004`/`DQ-008`, `ANA-001–010` (POC isolated), and `INF-008–009` docs DONE; `AI-002–003`, `INT-00`–`03` handoff contracts, and `DE-05` designs PARTIAL/PREPARED; `DE-04` (merge), `DE-05` (activation), `INT-00`–`05` (live integration/API), and `AI-00` (final approval) remain `BLOCKED` |
+| Expected HEAD | `bd90f8d` (prior to this docs sync commit) |
 | Branch | `feature/mqtt-subscriber` (tracking `origin/feature/mqtt-subscriber`) |
-| Working tree | `PROJECT_ROADMAP.md` and `README.md` updated for checkpoint commit |
-| Last regression | Host mocked: `337 passed, 19 skipped in 3.84s`; Live combined (`DE-03` disposable stack): `356 passed in 36.90s` (`337` mocked + `11` live DB + `4` live analytics + `4` live MQTT) |
-| Last review | Self-review on Dashboard Demo & `DE-03`; read-only DE-02 review completed; independent reviews PASS on `GATE-REV`, `V2-01`–`04` |
-| Next task | All currently unblocked DE implementation/verification items complete; await owner/Software Team/academic decisions for `DE-04` (PR merge), `DE-05`, `INT-00`–`05`, and `AI-00` |
-| Remote publication | `feature/mqtt-subscriber` pushed through `c8a0579` (no merge/force-push) |
-| Known blocker | Remaining items gated externally: `DE-04` (PR merge approval), `DE-05` (`DEC-DE-04`/`05`/`08` policy approvals), `INT-00`–`05` (`DEC-SW-*`, `DEC-INT-01`, `DEC-V3-01`–`04`), `AI-00` (`DEC-AI-01`–`08`). Note: existing host `nexuscore-mosquitto` remains in Exit 3 crash loop due to stale `"Ubuntu"` WSL bind mount (untouched by design; disposable QA broker works cleanly). |
+| Working tree | Final docs sync staged for commit |
+| Last regression | Host mocked: `354 passed, 20 skipped in 3.53s`; Live analytics verification (`test_metrics_integration.py` + `test_readings_integration.py`): `5 passed in 0.55s`; prior `DE-03` combined suite: `356 passed in 36.90s` |
+| Last review | Self-review on all new autonomous features; read-only DE-02 review; independent reviews PASS on `GATE-REV`, `V2-01`–`04` |
+| Next task | Await external approvals: PR #11 merge (`DE-04`), DE policies (`DE-05`), Software Team contract sign-off (`INT-00`), and academic AI decisions (`DEC-AI-01`–`08`) |
+| Remote publication | `feature/mqtt-subscriber` pushed through `bd90f8d` (no merge/force-push) |
+| Known blocker | External/approval gates only (`DE-04` merge, `DEC-DE-04`/`05`/`08`, `DEC-SW-01`–`08`, `DEC-INT-01`, `DEC-V3-01`–`04`, `DEC-AI-01`–`08`). Host `nexuscore-mosquitto` remains Exit 3 due to stale `"Ubuntu"` WSL mount (untouched by design). |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -654,5 +654,26 @@ Reviewer (independent or self-review) and verdict: Self-review on DE-DEMO & DE-0
 Local commit SHAs: c5a8c34, d9ee79c, 73aa573, 7b9847b, d2affd6, 9ef5e34, c8a0579 (plus pending docs sync commit).
 Push or merge performed: PUSHED to origin/feature/mqtt-subscriber (no merge, rebase, or force-push).
 Blockers / decision required: DE-04 (PR merge), DE-05 (`DEC-DE-04`/`05`/`08`), Track B (`INT-00`–`05`, `DEC-SW-*`, `DEC-INT-01`, `DEC-V3-01`–`04`), and `AI-00` (`DEC-AI-01`–`08`) remain externally blocked.
+Next eligible task: None currently unblocked.
+```
+
+```text
+Date/time (with timezone): 2026-12-20T01:30:00+02:00
+Task ID and status: OPS-004/DQ-008/ANA-011, ANA-003..010 (POC isolated), AI-002..003 (offline scaffold), INT-00..03 (candidate handoff prep), DE-04/DE-05/INF-008..009 docs — COMPLETED (all independently implementable work)
+Base HEAD / branch: ef2b8a4 / feature/mqtt-subscriber
+Scope and acceptance criteria:
+- `c2fdf39`: `analytics/metrics.py` + unit tests (read-only health, lag percentiles, quarantine breakdown, exact counter consistency).
+- `7c202fa`: `analytics/domain_metrics.py` + unit tests (reset-safe kWh, room-dedup occupancy, feeder/end-use separation, `air_quality="unknown"`, coverage/gaps).
+- `6768e14`: `ai/` pure-stdlib reproducible offline dataset, causal features, purge-gap split, Persistence/Seasonal Naive/Ridge baselines + CI update (explicitly `PENDING DEC-AI-01..08`).
+- `2507cf1`: `docs/integration-contracts-and-migration-004-spec.md` + standalone `contracts_v2.py` + unit tests (NOT wired into live v1.0 subscriber).
+- `bd90f8d`: `analytics/tests/test_metrics_integration.py` verified live on disposable PG 17.6 / TimescaleDB 2.23.0 (`5 passed in 0.55s` with `test_readings_integration.py`).
+- Docs pack: `docs/de05-policies-and-operations-design.md`, `docs/graduation-readiness-and-demo-guide.md`, `docs/pr-11-readiness-summary.md`, plus `PROJECT_ROADMAP.md` & `README.md` reconciliation.
+Tests (commands, results, limitations):
+- Host mocked suite: `354 passed, 20 skipped in 3.53s` (0 failed).
+- Live disposable TimescaleDB analytics tests: `5 passed in 0.55s`; prior DE-03 combined suite: `356 passed in 36.90s`.
+- Existing host Docker resources untouched (`nexuscore-timescaledb`, `nexuscore-mosquitto`, `infrastructure_nexuscore_db_data`, `infrastructure_default`).
+Local commit SHAs: c2fdf39, 7c202fa, 6768e14, 2507cf1, bd90f8d (+ pending docs sync commit).
+Push or merge performed: PUSHED to origin/feature/mqtt-subscriber (no merge/force-push/rebase).
+Blockers / decision required: DE-04 merge, DE-05 policy/schema approvals (`DEC-DE-04`/`05`/`08`), Software Team joint sign-off (`INT-00`, `DEC-SW-*`, `DEC-V3-01`–`04`, `API-001`–`007`), and academic AI decisions (`DEC-AI-01`–`08`).
 Next eligible task: None currently unblocked.
 ```
