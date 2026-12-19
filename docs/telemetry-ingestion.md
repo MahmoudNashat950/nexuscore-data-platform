@@ -34,6 +34,7 @@ ingestion/
 └── tests/
     ├── test_migrations.py
     ├── test_mqtt_subscriber.py
+    ├── test_mqtt_supervisor.py
     ├── test_provision.py
     ├── test_quarantine.py
     ├── test_schemas.py
@@ -67,10 +68,21 @@ After database initialization, start the subscriber from the repository root wit
 | `MQTT_TOPIC` | `nexuscore/telemetry` |
 | `MQTT_CLIENT_ID` | `nexuscore-ingestion` |
 | `MQTT_KEEPALIVE` | `60` seconds |
+| `MQTT_CONNECT_TIMEOUT` | `min(10, MQTT_KEEPALIVE)` seconds |
+| `MQTT_SUBACK_TIMEOUT` | `min(10, MQTT_KEEPALIVE)` seconds |
+| `MQTT_RECONNECT_BASE_SECONDS` | `1.0` seconds |
+| `MQTT_RECONNECT_MAX_SECONDS` | `60.0` seconds |
 
-The subscriber requests QoS 1 on every successful connection. It logs confirmation
-when the broker grants QoS 1. Keep the client ID stable across restarts so the
-broker can resume the session. Use a unique ID for each concurrent subscriber.
+The subscriber uses a single application-owned reconnect supervisor (`reconnect_on_failure=False`),
+stable `MQTT_CLIENT_ID`, and `clean_session=False`. It requests QoS 1 on every successful
+connection and marks readiness only after a matching QoS 1 `SUBACK`. Retained QoS 1
+deliveries arriving before `SUBACK` are buffered (bounded) and drained FIFO once `SUBACK`
+confirms QoS 1. Transient DB, MQTT, or ACK failures trip the per-session failure latch,
+disconnect cleanly, and retry with interruptible exponential backoff (`1s` base, `60s` cap).
+Fatal configuration/auth/schema errors, `Granted QoS 0` downgrades, and unexpected loss of
+an in-process established session (`session_present=False`) fail closed with a non-zero exit.
+In-process continuity tracking does not detect broker session wipes across full process restarts.
+`SIGINT` and `SIGTERM` cancel backoff sleeps and exit cleanly.
 
 The subscriber opens the database pool, checks the database and schema, verifies
 the migration ledger, tables, hypertable and trigger, then connects to MQTT.
@@ -209,7 +221,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/tests simulator/tests
 ```
 
-All 220 tests (194 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL integration tests and automatic recovery tests remain pending.
+All 243 tests (217 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
 
 ## 9. Live MQTT verification on 2026-12-13
 

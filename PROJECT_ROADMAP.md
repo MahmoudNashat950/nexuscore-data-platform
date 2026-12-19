@@ -43,8 +43,8 @@ After activation use the following queue as the actionable overlay to the origin
 |---|---|---|---|
 | V2-00 | Reconcile HEAD, status and roadmap | DONE | Verified `adeba36ed83a2a3a4ccee086c9994a20311e2d36`, 13 local commits ahead of `c57f116`, 204 baseline tests passed in 1.53s, only owner-supplied `PROJECT_ROADMAP.md` modified; V2 activation recorded |
 | V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | IMPLEMENTED / INTEGRATION_PENDING | `telemetry.py` exits outer `conn.transaction()`, checks `conn.closed`, and exits `pool.connection()` before returning insert or duplicate; 220 mocked unit tests pass (194 ingestion, 26 simulator); independent reviewer `d95e90ee` PASS; live DB integration pending |
-| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | IN_PROGRESS | Single reconnect owner and generation latch; bound connection, CONNACK, SUBACK and SQL/pool operations; verify stop event/backoff and ACK stages; separate transient vs fatal. Explicitly handle retained QoS 1 deliveries arriving before a new SUBACK (do not drop them, do not deadlock readiness; process under verified retained subscription policy or recover safely with bounded buffering/replay). No QoS 0 downgrade. Test stale callbacks, ACK failures, unexpected disconnect, duplicate/uncertain outcomes, session loss, timeout and shutdown. Paho pool internal recovery is not a competing MQTT reconnect owner. Network/commit uncertainty cannot be proven by conn.closed alone. |
-| V2-03 | DQ-011 duplicate keys (Order 09 implementation) | READY independently if V2-02 blocked | Nested/escaped duplicates, arrays, conflicting IDs, NULL metadata, exact decode once, existing wrappers/normal JSON unchanged, invalid UTF-8/numeric/nesting regressions, no ACK before durable quarantine. Add explicit tests for previously noted scalar and invalid legacy Base64 behavior without changing legacy contract. |
+| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | IMPLEMENTED / INTEGRATION_PENDING | Single reconnect owner (`reconnect_on_failure=False`), generation & per-session latch, bounded DB/MQTT timeouts, interruptible exponential jitter backoff (overflow-safe), pre-SUBACK QoS 1 buffering & FIFO drain, QoS 0 downgrade/auth/schema/session-loss fail-closed, graceful `SIGINT`/`SIGTERM` shutdown; 243 mocked unit tests pass; independent reviewer `6b2b973f` PASS after fixing 4 findings; live broker/DB tests pending |
+| V2-03 | DQ-011 duplicate keys (Order 09 implementation) | IN_PROGRESS | Nested/escaped duplicates, arrays, conflicting IDs, NULL metadata, exact decode once, existing wrappers/normal JSON unchanged, invalid UTF-8/numeric/nesting regressions, no ACK before durable quarantine. Add explicit tests for previously noted scalar and invalid legacy Base64 behavior without changing legacy contract. |
 | V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | After V2-01 and reviewed compatible recovery implementation | Typed domain outcome with transactional registry validation; avoid TOCTOU on lifecycle/scope checks; inspect actual FK constraints and lock/transaction semantics. Do not use an ambiguous error as proof; failed lookup stays unresolved. Test inactive, mismatch, duplicate identity conflicts, real FK and concurrent changes; quarantine failure enters recovery, no ACK. If duplicate policy conflicts with existing event_id contract, do not silently change dedup semantics; record distinct blocker. |
 | V2-05 | REL-007 unexpected topics (Order 05) | After reviewed recovery + quarantine handling | Exact bytes, no valid-path telemetry, no ACK on failure, obsolete subscription fixtures, no destructive broker changes. |
 | V2-06 | QA-008 disposable DB capability (Order 10) | Runtime diagnostics READY; live tests conditional | Check WSL distro/context and Docker CLI/socket availability read-only. If missing, record exact blocker and owner-side fix; do not install Docker, enable services, elevate, change permissions or connect to existing DB. If available, use explicit isolated disposable project/DB, unique ports and volumes, verify target before every DB test. No existing volumes/containers touched. Real commit, FK, quarantine, rollback, dedup, cross-tenant and migration tests. |
@@ -164,16 +164,16 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | V2-02: REL-001–006,009–010 / INF-007 supervisor and subscription readiness |
-| State | IN_PROGRESS (V2-01 locally verified and reviewed PASS) |
-| Expected HEAD | `481b9dc7aa5ec7d997ec4120fda82cf3f1ab8b54` (prior to V2-01 commit) |
+| Active task | V2-03: DQ-011 duplicate JSON-key rejection and lossless quarantine |
+| State | IN_PROGRESS (V2-02 locally verified and independently reviewed PASS) |
+| Expected HEAD | `9803a53bb1bfe6437b5c6b1b889398365e9431aa` (prior to V2-02 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `V2-01` implementation, tests, docs, and roadmap staged for commit |
-| Last regression | 220 passed in 1.37s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
-| Last review | `V2-01` independent reviewer `d95e90ee` — PASS |
-| Next task | V2-02 (`HIGH-01` / `REL-006` supervisor and subscription readiness) |
+| Working tree | `V2-02` implementation, tests, docs, and roadmap staged for commit |
+| Last regression | 243 passed in 2.41s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests`) |
+| Last review | `V2-02` independent reviewer `6b2b973f` — PASS (after fixing 4 findings) |
+| Next task | V2-03 (`DQ-011` duplicate JSON keys), then V2-04 (`DQ-007 / ING-010–011`) |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | QA-008 runtime missing in last session (to be re-diagnosed in V2-06). External/academic decisions remain pending. |
+| Known blocker | `V2-06` read-only WSL2 check (`Ubuntu-Recovery`, `6.6.114.1-microsoft-standard-WSL2`): `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto` all missing; live DB/broker integration pending owner runtime enablement. External/academic decisions remain pending. |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -440,9 +440,33 @@ Tests (commands, results, limitations):
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 220 passed in 1.37s (194 ingestion, 26 simulator; mocked DB/MQTT).
 - Limitation: Real PostgreSQL/TimescaleDB integration not executed in this step (deferred to V2-06/V2-07).
 Reviewer (independent or self-review) and verdict: Independent isolated read-only reviewer subagent (conversation d95e90ee-0715-4e0d-ba16-0c14dedab600) — PASS (194 ingestion tests passed).
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Local commit SHA (if any; record after commit): 9803a53bb1bfe6437b5c6b1b889398365e9431aa (recorded in V2-02 checkpoint).
 Uncommitted or interrupted work: None after commit.
 Blockers / decision required: Live PostgreSQL verification pending V2-06 runtime check; local code review passed so V2-02 is eligible.
 Next eligible task: V2-02 (REL-001–006,009–010 / INF-007 supervisor and subscription readiness).
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-19T22:15:00+02:00
+Task ID and status: V2-02 (REL-001–006,009–010 / INF-007) — IMPLEMENTED / INTEGRATION_PENDING
+Base HEAD / branch: 9803a53bb1bfe6437b5c6b1b889398365e9431aa / feature/mqtt-subscriber
+Scope and acceptance criteria: Single application-owned MQTT reconnect supervisor (`reconnect_on_failure=False`), generation & failure latch, bounded DB/MQTT timeouts, interruptible exponential jitter backoff, pre-SUBACK QoS 1 buffering & FIFO drain, QoS 0 downgrade & persistent session-loss fail-closed, transient vs fatal separation, ACK stages, and graceful SIGINT/SIGTERM shutdown.
+Changed files / actual diff:
+- ingestion/src/nexuscore_ingestion/config.py (validated MQTT and DB bounded timeout/backoff settings)
+- ingestion/src/nexuscore_ingestion/database.py (bounded pool timeout, connect_timeout, and `_configure_connection` for lock_timeout/statement_timeout preserving PGOPTIONS)
+- ingestion/src/nexuscore_ingestion/mqtt_subscriber.py (SubscriberSession, generation/failure latch, pre-SUBACK buffer/drain, compute_backoff with overflow cap, FatalSubscriberError, single-owner supervisor loop with signal restoration)
+- ingestion/tests/test_mqtt_subscriber.py (updated for V2-02 latch/supervisor semantics)
+- ingestion/tests/test_mqtt_supervisor.py (new 23-test suite covering config, DB timeouts, backoff/overflow, stale generations, pre-SUBACK buffer/drain/overflow, QoS 0 downgrade, session loss, CONNACK/SUBACK timeouts, fatal/transient DB & MQTT classification, shutdown cancellation)
+- docs/mqtt-recovery-design.md & docs/telemetry-ingestion.md (updated implementation status, env vars, cross-restart limitation, and 243-test count)
+- PROJECT_ROADMAP.md (recorded 9803a53 SHA, V2-02 status, and V2-06 read-only runtime check note)
+Tests (commands, results, limitations):
+- PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests -> 243 passed in 2.41s (217 ingestion, 26 simulator; mocked DB/MQTT).
+- Limitation: Live broker/DB failure injection pending V2-06/V2-07 runtime availability; in-process continuity marker does not detect broker wipes across full process restarts.
+Reviewer (independent or self-review) and verdict: Independent isolated read-only reviewer subagent (conversation 6b2b973f-0fc7-43b9-ac69-85f6e9bed536) — initial FAIL caught `compute_backoff` OverflowError + 3 edge cases; re-verified PASS after all 4 fixes and 5 edge-case tests (217 ingestion tests passed).
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
+Uncommitted or interrupted work: None after commit.
+Blockers / decision required: Live integration pending Docker/TimescaleDB/Mosquitto runtime; local review passed so V2-03 is eligible.
+Next eligible task: V2-03 (DQ-011 duplicate JSON-key rejection and lossless quarantine).
 Push or merge performed: NO
 ```

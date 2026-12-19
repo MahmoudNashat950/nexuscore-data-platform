@@ -1,5 +1,6 @@
 import json
 import logging
+from threading import Event
 from unittest.mock import ANY, DEFAULT, MagicMock, Mock, call, patch
 
 import paho.mqtt.client as mqtt
@@ -10,7 +11,9 @@ from psycopg import OperationalError, errors
 from nexuscore_ingestion import mqtt_subscriber
 from nexuscore_ingestion.config import MQTTSettings
 from nexuscore_ingestion.mqtt_subscriber import (
+    FatalSubscriberError,
     ProcessingOutcome,
+    SubscriberSession,
     create_client,
     process_telemetry,
     run_subscriber,
@@ -28,15 +31,23 @@ def clear_mqtt_environment(monkeypatch):
         "MQTT_TOPIC",
         "MQTT_CLIENT_ID",
         "MQTT_KEEPALIVE",
+        "MQTT_CONNECT_TIMEOUT",
+        "MQTT_SUBACK_TIMEOUT",
+        "MQTT_RECONNECT_BASE_SECONDS",
+        "MQTT_RECONNECT_MAX_SECONDS",
     ):
         monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
 def client():
-    client = create_client(MQTTSettings())
+    session = SubscriberSession(
+        topic="nexuscore/telemetry", connected=True, subscription_ready=True
+    )
+    client = create_client(MQTTSettings(), session=session)
     client.subscribe = Mock(return_value=(mqtt.MQTT_ERR_SUCCESS, 7))
     client.ack = Mock(return_value=mqtt.MQTT_ERR_SUCCESS)
+    client.disconnect = Mock(return_value=mqtt.MQTT_ERR_SUCCESS)
     return client
 
 
@@ -50,22 +61,34 @@ def mock_pool():
 
 
 def test_subscriber_defaults(mock_pool):
+    stop = Event()
     with patch.object(mqtt, "Client", autospec=True) as constructor:
-        run_subscriber()
+        instance = constructor.return_value
+        instance.connect.return_value = mqtt.MQTT_ERR_SUCCESS
+
+        def one_loop(timeout=1.0):
+            stop.set()
+            return mqtt.MQTT_ERR_SUCCESS
+
+        instance.loop.side_effect = one_loop
+        run_subscriber(stop_event=stop)
 
     constructor.assert_called_once_with(
         callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
         client_id="nexuscore-ingestion",
         protocol=mqtt.MQTTv311,
         clean_session=False,
+        reconnect_on_failure=False,
         manual_ack=True,
-        userdata="nexuscore/telemetry",
+        userdata=ANY,
     )
-    assert constructor.return_value.method_calls == [
-        call.connect("localhost", 1883, 60),
-        call.loop_forever(),
-        call.disconnect(),
-    ]
+    session = constructor.call_args.kwargs["userdata"]
+    assert isinstance(session, SubscriberSession)
+    assert session.topic == "nexuscore/telemetry"
+    assert instance.connect_timeout == 10.0
+    instance.connect.assert_called_once_with("localhost", 1883, 60)
+    instance.loop.assert_called_once()
+    instance.disconnect.assert_called_once_with()
     mock_pool.__enter__.assert_called_once_with()
     mock_pool.__exit__.assert_called_once_with(None, None, None)
 
@@ -73,14 +96,14 @@ def test_subscriber_defaults(mock_pool):
 def test_uninitialized_database_prevents_mqtt_connection(mock_pool):
     mqtt_subscriber.require_initialized.side_effect = RuntimeError("missing schema")
     with patch.object(mqtt, "Client", autospec=True) as constructor:
-        with pytest.raises(RuntimeError, match="missing schema"):
-            run_subscriber()
+        with pytest.raises(FatalSubscriberError, match="missing schema"):
+            run_subscriber(stop_event=Event())
 
     mqtt_subscriber.require_initialized.assert_called_once_with(
         mock_pool.connection.return_value.__enter__.return_value
     )
     constructor.return_value.connect.assert_not_called()
-    constructor.return_value.loop_forever.assert_not_called()
+    constructor.return_value.loop.assert_not_called()
     mock_pool.__exit__.assert_called_once()
 
 
@@ -91,21 +114,29 @@ def test_subscriber_uses_environment(monkeypatch, mock_pool):
     monkeypatch.setenv("MQTT_CLIENT_ID", "test-ingestion")
     monkeypatch.setenv("MQTT_KEEPALIVE", "30")
 
+    stop = Event()
     with patch.object(mqtt, "Client", autospec=True) as constructor:
-        run_subscriber()
+        instance = constructor.return_value
+        instance.connect.return_value = mqtt.MQTT_ERR_SUCCESS
+        instance.loop.side_effect = lambda timeout=1.0: (
+            stop.set() or mqtt.MQTT_ERR_SUCCESS
+        )
+        run_subscriber(stop_event=stop)
 
     assert constructor.call_args.kwargs["client_id"] == "test-ingestion"
-    assert constructor.call_args.kwargs["userdata"] == "test/telemetry"
-    constructor.return_value.connect.assert_called_once_with("broker", 1884, 30)
+    assert constructor.call_args.kwargs["userdata"].topic == "test/telemetry"
+    instance.connect.assert_called_once_with("broker", 1884, 30)
 
 
 def test_loop_failure_disconnects_and_closes_pool(mock_pool):
     with patch.object(mqtt, "Client", autospec=True) as constructor:
-        constructor.return_value.loop_forever.side_effect = RuntimeError("loop failed")
+        instance = constructor.return_value
+        instance.connect.return_value = mqtt.MQTT_ERR_SUCCESS
+        instance.loop.side_effect = RuntimeError("loop failed")
         with pytest.raises(RuntimeError, match="loop failed"):
-            run_subscriber()
+            run_subscriber(stop_event=Event())
 
-    constructor.return_value.disconnect.assert_called_once_with()
+    instance.disconnect.assert_called_once_with()
     mock_pool.__exit__.assert_called_once()
 
 
@@ -373,16 +404,22 @@ def test_processing_exception_skips_ack(client, message, caplog):
     assert "Unexpected MQTT processing failure (mid=42)" in caplog.text
 
 
-def test_callback_continues_after_database_failure(client, message, telemetry, save):
+def test_callback_latches_and_blocks_further_deliveries_after_database_failure(
+    client, message, telemetry, save
+):
     save.side_effect = [OperationalError("unavailable"), True]
 
     client.on_message(client, client.user_data_get(), message)
     client.ack.assert_not_called()
+    assert client.user_data_get().failed is True
+    client.disconnect.assert_called_once_with()
+
+    # Subsequent deliveries on the same failed session must be ignored without ACK.
     client.on_message(client, client.user_data_get(), message)
 
     event = TelemetryEvent.model_validate(telemetry)
-    assert save.call_args_list == [call(event), call(event)]
-    client.ack.assert_called_once_with(42, 1)
+    assert save.call_args_list == [call(event)]
+    client.ack.assert_not_called()
 
 
 @pytest.fixture
@@ -520,7 +557,7 @@ def test_jsonb_fallback_ack_requires_outer_commit(
 
 
 @pytest.mark.parametrize("stage", ["insert", "commit"])
-def test_quarantine_failure_skips_ack_and_allows_next_delivery(
+def test_quarantine_failure_latches_session_and_skips_ack(
     client, message, quarantine_conn, stage, caplog
 ):
     message.payload = b"{}"
@@ -534,9 +571,12 @@ def test_quarantine_failure_skips_ack_and_allows_next_delivery(
 
     client.ack.assert_not_called()
     assert "Failed to quarantine" in caplog.text
+    assert client.user_data_get().failed is True
+    client.disconnect.assert_called_once_with()
+
     operation.side_effect = None
     client.on_message(client, client.user_data_get(), message)
-    client.ack.assert_called_once_with(42, 1)
+    client.ack.assert_not_called()
 
 
 def test_unconfirmed_quarantine_skips_ack(client, message, quarantine):
@@ -552,18 +592,20 @@ def test_failed_quarantine_leaves_payload_invalid(quarantine):
     assert process_telemetry(b"{}") is ProcessingOutcome.INVALID_PAYLOAD
 
 
-def test_ack_exception_after_quarantine_allows_next_delivery(
+def test_ack_exception_after_quarantine_latches_session(
     client, message, quarantine
 ):
     message.payload = b"{}"
     client.ack.side_effect = [RuntimeError("ack failed"), mqtt.MQTT_ERR_SUCCESS]
     client.on_message(client, client.user_data_get(), message)
     client.ack.assert_called_once_with(42, 1)
+    assert client.user_data_get().failed is True
+    client.disconnect.assert_called_once_with()
 
     message.mid = 43
     client.on_message(client, client.user_data_get(), message)
-    assert quarantine.call_count == 2
-    assert client.ack.call_args_list == [call(42, 1), call(43, 1)]
+    assert quarantine.call_count == 1
+    assert client.ack.call_args_list == [call(42, 1)]
 
 
 def test_qos_zero_quarantines_without_ack(client, message, quarantine):
@@ -581,7 +623,7 @@ def test_qos_zero_quarantines_without_ack(client, message, quarantine):
         (RuntimeError("ack error"), "acknowledgment raised an exception"),
     ],
 )
-def test_ack_failure_allows_next_delivery(
+def test_ack_failure_latches_session_and_blocks_next_delivery(
     client, message, save, failure, expected_log, caplog
 ):
     save.side_effect = [True, False]
@@ -593,11 +635,11 @@ def test_ack_failure_allows_next_delivery(
         assert expected_log in caplog.text
         assert "mid=42, qos=1, outcome=persisted" in caplog.text
         assert "Paho accepted MQTT acknowledgment" not in caplog.text
+        assert client.user_data_get().failed is True
+        client.disconnect.assert_called_once_with()
 
-        caplog.clear()
         message.mid = 43
         client.on_message(client, client.user_data_get(), message)
 
-    assert client.ack.call_args_list == [call(42, 1), call(43, 1)]
-    assert "Paho accepted MQTT acknowledgment" in caplog.text
-    assert "mid=43, qos=1, outcome=duplicate" in caplog.text
+    assert save.call_count == 1
+    assert client.ack.call_args_list == [call(42, 1)]

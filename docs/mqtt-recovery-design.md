@@ -1,7 +1,9 @@
 # HIGH-01: MQTT Subscriber & Persistence Recovery Design Review
 
-- **Status:** PROPOSED DESIGN — **PENDING APPROVAL (`DEC-DE-01`)**
-- **Roadmap items:** `REL-001–005`, `REL-008–010`, `INF-007` (Order 01 design review; Order 02 implementation remains `BLOCKED`)
+- **Status:** OWNER-ACTIVATED (`DEC-DE-01` / `REL-006` via Roadmap V2) — **LOCAL IMPLEMENTATION COMPLETE (`V2-02`: `IMPLEMENTED / INTEGRATION_PENDING`)**
+- **Roadmap items:** `REL-001–006`, `REL-008–010`, `INF-007` (local implementation verified with mocked tests; live broker/DB failure injection pending `V2-06`/`V2-07`)
+- **Cross-restart continuity limitation:** In-process `prior_session_established` marker detects session continuity loss across reconnects within a running process, not across full process restarts.
+- **Timeout caveat:** Individual configurable bounds (`DB_CONNECT_TIMEOUT=5s`, `DB_POOL_TIMEOUT=5s`, `DB_LOCK_TIMEOUT_MS=2000`, `DB_STATEMENT_TIMEOUT_MS=5000`, `MQTT_CONNECT_TIMEOUT<=keepalive`, `MQTT_SUBACK_TIMEOUT<=keepalive`) bound each stage independently and do not guarantee a single total transaction wall-clock deadline.
 - **Reviewed against baseline:** `feature/mqtt-subscriber` at `e0ca9ce5d0aa7c4f35e3770ba1ba7eb3bc39f006`
 - **Prior brief status:** No separate revised HIGH-01 brief file existed in the repository or Git history; this document establishes the reviewed design baseline from the existing source code and `PROJECT_ROADMAP.md` acceptance criteria.
 
