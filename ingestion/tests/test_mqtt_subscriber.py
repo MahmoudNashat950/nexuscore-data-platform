@@ -339,7 +339,7 @@ def test_unexpected_processing_exception(telemetry, save, quarantine, caplog, er
 
 @pytest.fixture
 def message(telemetry):
-    message = mqtt.MQTTMessage(mid=42)
+    message = mqtt.MQTTMessage(mid=42, topic=b"nexuscore/telemetry")
     message.qos = 1
     message.payload = json.dumps(telemetry).encode()
     return message
@@ -739,3 +739,61 @@ def test_device_registry_rejection_quarantines_before_ack(
     else:
         assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
         assert client.user_data_get().failed is False
+
+
+@pytest.mark.parametrize(
+    "obsolete_topic",
+    [
+        b"legacy/telemetry",
+        b"nexuscore/telemetry/extra",
+        b"",
+        b"a" * 200,
+    ],
+)
+@pytest.mark.parametrize("commit_fails", [False, True])
+def test_unexpected_topic_quarantines_exact_bytes_without_valid_path_or_unsubscribe(
+    client, message, quarantine_conn, save, obsolete_topic, commit_fails
+):
+    message.topic = obsolete_topic
+    client.unsubscribe = Mock()
+    commit = quarantine_conn.transaction.return_value.__exit__
+    if commit_fails:
+        commit.side_effect = OperationalError("quarantine commit failed")
+    order = Mock()
+    order.attach_mock(commit, "commit")
+    order.attach_mock(client.ack, "ack")
+
+    client.on_message(client, client.user_data_get(), message)
+
+    save.assert_not_called()
+    client.unsubscribe.assert_not_called()
+    quarantine_conn.execute.assert_called_once()
+    _, _, encoded, reason = quarantine_conn.execute.call_args.args[1]
+    assert "Unexpected MQTT topic" in reason
+    assert len(reason) <= 320
+    # Force-raw Base64 wrapper preserves exact original wire bytes.
+    wrapper = json.loads(encoded)
+    assert wrapper["encoding"] == "base64"
+    assert quarantine_repository.decode_quarantine_payload(wrapper) == message.payload
+    if commit_fails:
+        assert order.mock_calls == [call.commit(None, None, None)]
+        assert client.user_data_get().failed is True
+        client.disconnect.assert_called_once_with()
+    else:
+        assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]
+        assert client.user_data_get().failed is False
+
+
+def test_unexpected_topic_qos_zero_logs_policy_violation_and_skips_ack(
+    client, message, quarantine_conn, save, caplog
+):
+    message.topic = b"obsolete/topic"
+    message.qos = 0
+    with caplog.at_level(logging.WARNING):
+        client.on_message(client, client.user_data_get(), message)
+
+    save.assert_not_called()
+    quarantine_conn.execute.assert_called_once()
+    client.ack.assert_not_called()
+    assert "Policy violation: unexpected topic" in caplog.text
+    assert "QoS 0" in caplog.text

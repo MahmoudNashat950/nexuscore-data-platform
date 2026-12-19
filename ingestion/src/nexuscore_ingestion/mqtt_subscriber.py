@@ -147,9 +147,14 @@ def _parse_json_float(value: str) -> float:
     return number
 
 
-def _quarantine_invalid(payload: bytes, reason: str) -> ProcessingOutcome:
+def _quarantine_invalid(
+    payload: bytes, reason: str, *, force_raw: bool = False
+) -> ProcessingOutcome:
     try:
-        stored = save_quarantine(payload, reason)
+        if force_raw:
+            stored = save_quarantine(payload, reason, force_raw=True)
+        else:
+            stored = save_quarantine(payload, reason)
     except Exception:
         logger.exception("Failed to quarantine invalid telemetry")
         return ProcessingOutcome.INVALID_PAYLOAD
@@ -160,6 +165,23 @@ def _quarantine_invalid(payload: bytes, reason: str) -> ProcessingOutcome:
 
     logger.info("Quarantined invalid telemetry")
     return ProcessingOutcome.QUARANTINED
+
+
+def _bounded_preview(text: str, max_len: int = 128) -> str:
+    return text if len(text) <= max_len else f"{text[: max_len - 3]}..."
+
+
+def _message_topic(message: mqtt.MQTTMessage) -> str | None:
+    try:
+        return message.topic
+    except UnicodeDecodeError:
+        return None
+
+
+def _topic_matches(expected_filter: str, actual_topic: str | None) -> bool:
+    if not actual_topic:
+        return False
+    return mqtt.topic_matches_sub(expected_filter, actual_topic)
 
 
 def process_telemetry(payload: bytes) -> ProcessingOutcome:
@@ -235,15 +257,41 @@ def _handle_delivery(
     if not session.is_current() or session.failed or session.stop_event.is_set():
         return
 
-    try:
-        outcome = process_telemetry(message.payload)
-    except Exception:
-        logger.exception("Unexpected MQTT processing failure (mid=%d)", message.mid)
-        session.trip_failure(
-            f"Unexpected MQTT processing failure (mid={message.mid})", fatal=False
+    actual_topic = _message_topic(message)
+    if not _topic_matches(session.topic, actual_topic):
+        topic_label = (
+            _bounded_preview(actual_topic)
+            if actual_topic is not None
+            else "<invalid-utf8-topic>"
         )
-        _safe_disconnect(client)
-        return
+        reason = (
+            f"Unexpected MQTT topic {topic_label!r} "
+            f"(expected {_bounded_preview(session.topic)!r})"
+        )
+        if message.qos <= 0:
+            logger.warning(
+                "Policy violation: unexpected topic %r received at QoS 0 "
+                "(not recoverable by MQTT)",
+                topic_label,
+            )
+        else:
+            logger.warning(
+                "Quarantining delivery on unexpected MQTT topic %r (mid=%d, qos=%d)",
+                topic_label,
+                message.mid,
+                message.qos,
+            )
+        outcome = _quarantine_invalid(message.payload, reason, force_raw=True)
+    else:
+        try:
+            outcome = process_telemetry(message.payload)
+        except Exception:
+            logger.exception("Unexpected MQTT processing failure (mid=%d)", message.mid)
+            session.trip_failure(
+                f"Unexpected MQTT processing failure (mid={message.mid})", fatal=False
+            )
+            _safe_disconnect(client)
+            return
 
     if (
         outcome is not ProcessingOutcome.PERSISTED

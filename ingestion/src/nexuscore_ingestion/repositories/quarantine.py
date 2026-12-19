@@ -95,7 +95,12 @@ def decode_quarantine_payload(stored: object) -> object:
     return base64.b64decode(encoded, validate=True)
 
 
-def save_quarantine(payload: bytes, rejection_reason: str) -> bool:
+def save_quarantine(
+    payload: bytes,
+    rejection_reason: str,
+    *,
+    force_raw: bool = False,
+) -> bool:
     """Return True only after the rejected delivery has been committed."""
     raw = bytes(payload)
     data = None
@@ -109,7 +114,7 @@ def save_quarantine(payload: bytes, rejection_reason: str) -> bool:
         if "\\u" in original:
             _check_jsonb_text(data)
         # Escape literal wrappers using the full original bytes, never their data.
-        if _base64_data(data) is not None:
+        if force_raw or _base64_data(data) is not None:
             original = None
     except (ValueError, RecursionError):
         original = None

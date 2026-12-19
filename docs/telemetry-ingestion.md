@@ -88,7 +88,16 @@ The subscriber opens the database pool, checks the database and schema, verifies
 the migration ledger, tables, hypertable and trigger, then connects to MQTT.
 Failed checks stop startup. The subscriber never applies migrations and closes
 the pool on exit.
-For each delivery, `on_message` passes the payload bytes to `process_telemetry`.
+For each delivery, `on_message` verifies that `message.topic` matches the
+configured `MQTT_TOPIC` filter (`mqtt.topic_matches_sub`). Deliveries on
+unexpected or obsolete topics never enter `process_telemetry` or telemetry
+persistence; they are durably quarantined using the lossless Base64 raw wrapper
+with a bounded diagnostic reason (without unsubscribing or deleting broker
+sessions), and acknowledged only at QoS 1 after confirmed quarantine commit.
+Unexpected-topic QoS 0 deliveries log a policy violation, quarantine without ACK,
+and are not recoverable by MQTT.
+
+For matching topics, `on_message` passes the payload bytes to `process_telemetry`.
 It decodes UTF-8, parses JSON, validates with `TelemetryEvent`, and calls
 `save_telemetry` once for a valid event. On a decoding, parsing, or schema
 rejection, it passes the original bytes and a rejection reason to `save_quarantine`.
@@ -226,7 +235,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/tests simulator/tests
 ```
 
-All 278 tests (252 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
+All 287 tests (261 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
 
 ## 9. Live MQTT verification on 2026-12-13
 

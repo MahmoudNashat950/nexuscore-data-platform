@@ -36,8 +36,14 @@ def clear_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def make_message(mid: int, payload: bytes, qos: int = 1, dup: bool = False):
-    msg = mqtt.MQTTMessage(mid=mid)
+def make_message(
+    mid: int,
+    payload: bytes,
+    qos: int = 1,
+    dup: bool = False,
+    topic: bytes = b"nexuscore/telemetry",
+):
+    msg = mqtt.MQTTMessage(mid=mid, topic=topic)
     msg.qos = qos
     msg.dup = dup
     msg.payload = payload
