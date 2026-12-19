@@ -185,8 +185,12 @@ for investigation without inserting them into telemetry or updating device state
 | `preserve_until` | SQL NULL |
 
 The repository passes ordinary JSON text directly to PostgreSQL. JSONB preserves
-the value, including JSON `null`, but normalizes formatting, duplicate keys,
-and numeric representation. Malformed JSON, invalid UTF-8, and nonstandard constants such as `NaN` use a
+the value, including JSON `null`, but normalizes formatting and numeric
+representation. Duplicate JSON object keys at any depth (including Unicode-escaped
+duplicates and objects inside arrays) are rejected before normalization via a
+shared `object_pairs_hook`, stored as a lossless Base64 wrapper of the exact
+original bytes, and recorded with `SQL NULL` for both `event_id` and `device_id`.
+Malformed JSON, invalid UTF-8, and nonstandard constants such as `NaN` use a
 JSONB object containing the Base64 encoding of the complete original bytes.
 The same fallback covers excessive nesting, escaped NULs, and unpaired surrogates.
 For example, a single byte `0xff` is stored as `{"encoding":"base64","data":"/w=="}`.
@@ -221,7 +225,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
   ingestion/tests simulator/tests
 ```
 
-All 243 tests (217 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
+All 263 tests (237 in `ingestion/tests`, 26 in `simulator/tests`) mock PostgreSQL and MQTT connections. GitHub Actions (`.github/workflows/ci.yml`) runs this isolated suite alongside whitespace and Docker Compose checks. Live PostgreSQL and broker failure-injection integration tests remain pending (`V2-06`/`V2-07`).
 
 ## 9. Live MQTT verification on 2026-12-13
 

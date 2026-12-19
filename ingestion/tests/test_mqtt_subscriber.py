@@ -643,3 +643,40 @@ def test_ack_failure_latches_session_and_blocks_next_delivery(
 
     assert save.call_count == 1
     assert client.ack.call_args_list == [call(42, 1)]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b'{"event_id":"550e8400-e29b-41d4-a716-446655440000","device_id":"550e8400-e29b-41d4-a716-446655440001","tenant_id":"T","site_id":"S","timestamp":"2026-11-02T10:00:00Z","sequence_number":1,"device_type":"environmental_sensor","measurements":{"temperature":21.0,"temperature":99.0}}',
+        b'{"device_id":"550e8400-e29b-41d4-a716-446655440001","device_id":"550e8400-e29b-41d4-a716-446655440002"}',
+        br'{"\u0061":1,"a":2}',
+    ],
+)
+@pytest.mark.parametrize("commit_fails", [False, True])
+def test_duplicate_json_key_quarantines_before_ack(
+    client, message, quarantine_conn, save, payload, commit_fails
+):
+    message.payload = payload
+    commit = quarantine_conn.transaction.return_value.__exit__
+    if commit_fails:
+        commit.side_effect = OperationalError("commit failed")
+    order = Mock()
+    order.attach_mock(commit, "commit")
+    order.attach_mock(client.ack, "ack")
+
+    client.on_message(client, client.user_data_get(), message)
+
+    save.assert_not_called()
+    quarantine_conn.execute.assert_called_once()
+    event_id, device_id, encoded, reason = quarantine_conn.execute.call_args.args[1]
+    assert event_id is None
+    assert device_id is None
+    assert "Duplicate JSON key" in reason
+    assert "Invalid numeric" not in reason
+    assert quarantine_repository.decode_quarantine_payload(json.loads(encoded)) == payload
+    if commit_fails:
+        assert order.mock_calls == [call.commit(None, None, None)]
+        assert client.user_data_get().failed is True
+    else:
+        assert order.mock_calls == [call.commit(None, None, None), call.ack(42, 1)]

@@ -1,4 +1,5 @@
 import base64
+import binascii
 import json
 from unittest.mock import ANY, DEFAULT, MagicMock, Mock, call, patch
 from uuid import UUID
@@ -302,3 +303,43 @@ def test_no_inserted_row_is_not_success(conn):
     conn.execute.return_value.fetchone.return_value = None
     with pytest.raises(RuntimeError, match="returned no row"):
         quarantine.save_quarantine(b"{}", "Missing fields")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b'{"event_id":"550e8400-e29b-41d4-a716-446655440000","device_id":"550e8400-e29b-41d4-a716-446655440001","a":1,"a":2}',
+        b'{"device_id":"550e8400-e29b-41d4-a716-446655440001","device_id":"550e8400-e29b-41d4-a716-446655440002"}',
+        b'{"measurements":{"temperature":21.0,"temperature":99.0}}',
+        b'[{"x":1,"x":2}]',
+        br'{"\u0061":1,"a":2}',
+        br'{"enc\u006fding":"base64","encoding":"other","data":"YQ=="}',
+    ],
+)
+def test_duplicate_json_keys_wrap_exact_bytes_and_null_metadata(conn, payload):
+    assert quarantine.save_quarantine(payload, "Duplicate JSON key") is True
+
+    conn.execute.assert_called_once()
+    event_id, device_id, encoded, reason = conn.execute.call_args.args[1]
+    assert event_id is None
+    assert device_id is None
+    assert reason == "Duplicate JSON key"
+    wrapper = json.loads(encoded)
+    assert wrapper == {
+        "encoding": "base64",
+        "data": base64.b64encode(payload).decode("ascii"),
+    }
+    with patch.object(base64, "b64decode", wraps=base64.b64decode) as decode:
+        assert quarantine.decode_quarantine_payload(wrapper) == payload
+    decode.assert_called_once_with(wrapper["data"], validate=True)
+
+
+@pytest.mark.parametrize("value", [None, True, False, 0, 123, 3.14, "plain text"])
+def test_decode_quarantine_payload_returns_scalars_unchanged(value):
+    assert quarantine.decode_quarantine_payload(value) == value
+
+
+def test_decode_quarantine_payload_raises_on_invalid_legacy_base64():
+    legacy_row = {"encoding": "base64", "data": "not base64!"}
+    with pytest.raises(binascii.Error):
+        quarantine.decode_quarantine_payload(legacy_row)

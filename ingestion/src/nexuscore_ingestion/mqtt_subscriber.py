@@ -19,7 +19,11 @@ from pydantic import ValidationError
 from nexuscore_ingestion.config import MQTTSettings, settings
 from nexuscore_ingestion.database import pool
 from nexuscore_ingestion.migrations import require_initialized
-from nexuscore_ingestion.repositories.quarantine import save_quarantine
+from nexuscore_ingestion.repositories.quarantine import (
+    DuplicateJsonKeyError,
+    reject_duplicate_json_keys,
+    save_quarantine,
+)
 from nexuscore_ingestion.repositories.telemetry import save_telemetry
 from nexuscore_ingestion.schemas import TelemetryEvent
 
@@ -162,6 +166,7 @@ def process_telemetry(payload: bytes) -> ProcessingOutcome:
             payload.decode("utf-8"),
             parse_constant=_parse_json_float,
             parse_float=_parse_json_float,
+            object_pairs_hook=reject_duplicate_json_keys,
         )
     except UnicodeDecodeError as exc:
         logger.warning("Rejected telemetry payload with invalid UTF-8")
@@ -171,6 +176,9 @@ def process_telemetry(payload: bytes) -> ProcessingOutcome:
         return _quarantine_invalid(
             payload, f"Invalid JSON at character {exc.pos} ({exc.msg})"
         )
+    except DuplicateJsonKeyError as exc:
+        logger.warning("Rejected telemetry JSON with duplicate key")
+        return _quarantine_invalid(payload, str(exc))
     except (ValueError, RecursionError):
         logger.warning("Rejected invalid or excessively nested telemetry JSON")
         return _quarantine_invalid(

@@ -39,6 +39,27 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant {value}")
 
 
+class DuplicateJsonKeyError(ValueError):
+    """Raised when a JSON object contains duplicate keys at any depth."""
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+        preview = key if len(key) <= 128 else f"{key[:125]}..."
+        super().__init__(f"Duplicate JSON key: {preview!r}")
+
+
+def reject_duplicate_json_keys(
+    pairs: list[tuple[str, object]],
+) -> dict[str, object]:
+    """object_pairs_hook that rejects duplicate keys before normalization."""
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise DuplicateJsonKeyError(key)
+        obj[key] = value
+    return obj
+
+
 def _check_jsonb_text(value: object) -> None:
     # JSON escapes can decode to NUL or unpaired surrogates, even in keys.
     if isinstance(value, str):
@@ -80,7 +101,11 @@ def save_quarantine(payload: bytes, rejection_reason: str) -> bool:
     data = None
     try:
         original = raw.decode("utf-8")
-        data = json.loads(original, parse_constant=_reject_constant)
+        data = json.loads(
+            original,
+            parse_constant=_reject_constant,
+            object_pairs_hook=reject_duplicate_json_keys,
+        )
         if "\\u" in original:
             _check_jsonb_text(data)
         # Escape literal wrappers using the full original bytes, never their data.

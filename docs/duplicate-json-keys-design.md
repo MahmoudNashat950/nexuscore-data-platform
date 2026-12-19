@@ -1,6 +1,6 @@
 # DQ-011: Duplicate JSON-Key Loss Gap (Design)
 
-- **Status:** PROPOSED DESIGN — **PENDING POLICY APPROVAL**
+- **Status:** OWNER-ACTIVATED (`DQ-011` Option A + Q1 via Roadmap V2) — **LOCAL IMPLEMENTATION COMPLETE (`V2-03`: `IMPLEMENTED / INTEGRATION_PENDING`)**
 - **Roadmap item:** Order 09 (`DQ-011`: design only after `GATE-REV`)
 - **Baseline:** `feature/mqtt-subscriber` (`2de49a4`)
 
