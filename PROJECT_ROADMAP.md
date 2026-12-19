@@ -1,6 +1,6 @@
 # NexusCore — Executable Project Roadmap
 
-**Revision:** 2026-12-14 / v2.0 (proposed owner-activation amendment)
+**Revision:** 2026-12-19 / v3.0-draft (`DE-01` documentation sync only; V2 owner activation history preserved below)
 **Repository:** `MahmoudNashat950/nexuscore-data-platform`
 **Local path:** `/home/mahmoud_nashaat/projects/nexuscore`
 **Source:** Project Feature Discovery and Roadmap Baseline, 2026-12-14, and Project Context & Continuation Handoff.
@@ -62,6 +62,41 @@ At every iteration choose the first eligible task, or another independent READY 
 - Migration design: atomic pending batch resolves transaction-scoped lock lifetime ambiguity. Verify schema ledger ordering and actual transaction nesting. No modification to migrations 001–003.
 - Analytics design: check actual schema and simulator units; future timestamps and old last_seen_at semantics require explicit handling. Tenant filtering is not API authorization. Multi-room metrics await agreed attribution.
 - AI: chronological splits, causal features, meter resets, same-window baselines, and synthetic limitations are sound. Verify available signals before claiming relationships or physical realism; no guaranteed model outperformance, no academic approval inferred.
+
+## V3 Post-Assessment Roadmap & Pre-Execution Review (Proposed — `DE-01` Authorized Only)
+
+**Authorization status:** `DE-01` (documentation & roadmap reconciliation) was approved for a local commit on 2026-12-19. All other Track A and Track B tasks below remain blocked/pending explicit approval. Existing POC data, UUIDv5 identifiers, immutable migrations `001–003`, and runtime configurations are preserved untouched. `V2-06` and `V2-07` remain explicitly `BLOCKED` pending an isolated live runtime.
+
+### Track A — DE-Owned Tasks
+
+| Task ID | Maps To | Status | Dependencies | Scope & Acceptance Criteria |
+|---|---|---|---|---|
+| **DE-01** | `GAP-08` / `DEV-003` | `DONE` (owner-approved local commit) | None | Reconcile `docs/database-design.md` (§3.3 `telemetry` columns and §9 V2 status/302 tests) and record the reviewed V3 roadmap, task statuses, and `DEC-V3-01`–`04` in `PROJECT_ROADMAP.md`. No Python/SQL/config/data edits. |
+| **DE-02** | `V2-06` (`QA-008`) | `BLOCKED` (Runtime) | Owner enables WSL2 Docker / disposable DB | Disposable real PostgreSQL/TimescaleDB integration suite (`127.0.0.1:5433`, `tmpfs`, isolated credentials, advisory-lock concurrency, rollback, `FOR SHARE`, JSONB fallback, hypertable chunk pruning, `REV-04` port-guard handling). Blocked on WSL2 Docker runtime. |
+| **DE-03** | `V2-07` (`QA-009–011`) | `BLOCKED` (Runtime) | `DE-02` + disposable Mosquitto | Disposable real Mosquitto + TimescaleDB failure-injection, E2E, and 100-device (~10 events/s) workload (`127.0.0.1:1884`, disposable persistence volume). Blocked on `DE-02` + WSL2 Docker runtime. |
+| **DE-04** | `GATE-PR` (`DEC-DE-10`) | `BLOCKED` (Owner Auth) | `DE-01` (and ideally `DE-02`/`DE-03`) | Remote push of `feature/mqtt-subscriber` and remote CI verification (requires explicit owner push/merge authorization). |
+| **DE-05** | `DEC-DE-04` / `05` / `08` | `BLOCKED` (DE Policy) | `DE-02` + DE owner policy | Retention activation (`DEC-DE-04`), offline-transition scheduler (`OPS-002`), persistent cross-restart continuity marker, and `alerts` (`DEC-DE-08`). |
+
+### Track B — Software Team / Joint Contract-Gated Tasks
+
+| Task ID | Maps To | Status | Dependencies | Scope & Acceptance Criteria |
+|---|---|---|---|---|
+| **INT-00** | `DEC-SW-01..06`, `DEC-INT-01`, `DEC-V3-01..04` | `BLOCKED` (Joint Sign-Off) | Software Team & owner decisions | Formal joint contract sign-off on authoritative backend release/automation DB, read-only metadata sync interface, tenancy/building scoping, `Entities.Domain`/`Features` vocabulary, telemetry transport, observation provenance, multi-room attribution, and `DEC-V3-01`–`04`. |
+| **INT-01** | `GAP-01`, `GAP-02`, `GAP-04` | `BLOCKED` (Contract + `DE-04`) | `INT-00`, `DE-02`, `DE-04` | Migration `004` (`Device → Entity → Room → Telemetry`, separating `device_type` vs `entity_domain`, source-scoped POC preservation, 3-transaction `metadata_sync_runs` audit, `entity_state` provenance/skew guards) — **proposed only, not created or executed**. |
+| **INT-02** | `INT-002`, `INT-012` | `BLOCKED` (`INT-00` + `INT-01`) | `INT-00`, `INT-01` | Standalone read-only Metadata Sync service (complete-snapshot & mass-retirement guards, dangling `room_entities` handling, zero auth/PII/`EndpointFields`). |
+| **INT-03** | `ING-012`, `INT-004`, `INT-008` | `BLOCKED` (`INT-00` + `INT-01`) | `INT-00`, `INT-01` | Versioned `v2.0` Entity-aware telemetry ingestion coexisting with `v1.0` POC simulator. |
+| **INT-04** | `INT-006`, `INT-007`, `QA-012` | `BLOCKED` (`INT-00` + `INT-03`) | `INT-00`, `INT-02`, `INT-03` | Approved operational telemetry transport adapter & staging E2E (`QA-012`). |
+| **INT-05** | `ANA-003–010`, `API-001–007` | `BLOCKED` (`DEC-SW-06/07/08`, `DEC-DE-09`) | `INT-01`, `INT-02`, `INT-03` | Entity/multi-room analytics & approved analytical API (`DEC-SW-06/07/08`, `DEC-DE-09`). |
+| **AI-00** | `DEC-AI-01..08`, `AI-002+` | `BLOCKED` (Academic Approval) | `DEC-AI-01..08` | Academic/team-approved AI dataset, feature, baseline, and model pipeline. |
+
+### Four Additional Unresolved Design Decisions (`DEC-V3-01`–`DEC-V3-04`)
+
+| Decision ID | Topic | Unresolved Question / Decision Required |
+|---|---|---|
+| **DEC-V3-01** | Historical `entity_domain` semantics | Confirm whether `telemetry.entity_domain` captures an immutable point-in-time snapshot at ingestion or tracks current `entities.domain`, and whether domain changes on existing entities are permitted. |
+| **DEC-V3-02** | Operational Entity soft-retirement and deletion policy | Confirm rules transitioning absent backend devices/entities to `retired` vs `disabled`, partial-snapshot & mass-retirement circuit-breaker thresholds, re-activation behavior, and prohibition on hard-deleting rows referenced by `telemetry`/`event_deduplication`. |
+| **DEC-V3-03** | Isolation of simulated state from physical state | Confirm strict enforcement separating `poc_provisioner`/`simulated` rows and `optimistic_command` echoes from confirmed `physical` operational state (`entity_state`, `device_state`, and analytical aggregations). |
+| **DEC-V3-04** | Commit-before-ACK redelivery and quarantine idempotency guarantees | Confirm acceptance of at-least-once duplicate quarantine rows after post-commit ACK/wire loss vs optional quarantine correlation/dedup semantics, and confirm cross-device/cross-entity/cross-version `event_deduplication` conflict quarantine behavior on redelivery. |
 
 ## 0. Instructions for Codex — read before every execution session
 
@@ -164,16 +199,16 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | None — all eligible local V2 implementation tasks (V2-00..05, V2-08..10) complete |
-| State | BLOCKED / WAITING_FOR_RUNTIME_AND_EXTERNAL_APPROVALS |
-| Expected HEAD | `c1472127878407f3c59090cd869124a361d62a60` (prior to V2-09/V2-10 commit) |
+| Active task | DE-01 approved and staged for local commit; awaiting owner approval for next task |
+| State | `DE-01` DONE (owner-approved local commit); `V2-06`/`V2-07` and Track B remain `BLOCKED` |
+| Expected HEAD | `5981473bed7faf5e0c83d06d6a42997a70ffd00e` (prior to DE-01 commit) |
 | Branch | `feature/mqtt-subscriber` |
-| Working tree | `V2-09` analytics queries, tests, CI update, docs, and roadmap staged for commit |
-| Last regression | 302 passed in 2.66s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests`) |
-| Last review | Independent reviews PASS on `GATE-REV`, `V2-01`, `V2-02`, `V2-03`, `V2-04`; self-review PASS on `V2-05`, `V2-08`, `V2-09` |
-| Next task | Enable Docker/TimescaleDB/Mosquitto runtime in `Ubuntu-Recovery` WSL2 for `V2-06`/`V2-07` live integration, or authorize `GATE-PR` / external decisions |
+| Working tree | `docs/database-design.md` and `PROJECT_ROADMAP.md` staged for local DE-01 commit |
+| Last regression | 302 passed in 3.30s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests`; verified in read-only assessment) |
+| Last review | Pre-Execution Architecture Review completed (read-only); independent reviews PASS on `GATE-REV`, `V2-01`–`V2-04`; self-review PASS on `V2-05`, `V2-08`, `V2-09` |
+| Next task | Await owner approval to enable WSL2 Docker runtime for `DE-02`/`V2-06` and `DE-03`/`V2-07`, authorize `DE-04`/`GATE-PR`, or provide Track B/decision approvals |
 | Remote publication | NOT AUTHORIZED |
-| Known blocker | `V2-06`/`V2-07` blocked: `Ubuntu-Recovery` WSL2 lacks `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto`. External (`DEC-SW-*`), academic (`DEC-AI-*`), alerts (`DEC-DE-08`), retention activation (`DEC-DE-04`), and publication (`DEC-DE-10` / `GATE-PR`) remain unapproved. |
+| Known blocker | `V2-06`/`V2-07` blocked: `Ubuntu-Recovery` WSL2 lacks `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto`. External (`DEC-SW-*`), `DEC-INT-01`, `DEC-V3-01`–`04`, academic (`DEC-AI-*`), alerts (`DEC-DE-08`), retention activation (`DEC-DE-04`), and publication (`DEC-DE-10` / `GATE-PR`) remain unapproved. |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -576,9 +611,27 @@ Tests (commands, results, limitations):
 - PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests -> 302 passed in 2.66s (271 ingestion, 26 simulator, 5 analytics; mocked DB/MQTT).
 - Limitation: Live PostgreSQL/TimescaleDB query plan and real integration verification pending V2-06 runtime availability.
 Reviewer (independent or self-review) and verdict: Self-review — verified actual schema joins (`devices` -> `rooms` -> `device_state`), parameterized SQL, cursor filter binding, future-timestamp anomaly handling, and zero external API exposure.
-Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update.
-Uncommitted or interrupted work: None after commit.
+Local commit SHA (if any; record after commit): 5981473bed7faf5e0c83d06d6a42997a70ffd00e (recorded in DE-01 checkpoint).
+Uncommitted or interrupted work: None after V2-09 commit (historical V2 checkpoint state at that time).
 Blockers / decision required: All remaining V2 tasks (`V2-06`/`V2-07`) blocked on missing Docker/TimescaleDB/Mosquitto runtime in `Ubuntu-Recovery` WSL2; external (`DEC-SW-*`), academic (`DEC-AI-*`), alerts (`DEC-DE-08`), retention activation (`DEC-DE-04`), and push/merge (`GATE-PR`) remain unapproved.
 Next eligible task: None currently unblocked.
+Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-19T23:04:00+02:00
+Task ID and status: DE-01 — DONE (owner-approved local commit)
+Base HEAD / branch: 5981473bed7faf5e0c83d06d6a42997a70ffd00e / feature/mqtt-subscriber
+Scope and acceptance criteria: Reconcile docs/database-design.md (§3.3 telemetry columns and §9 V2 status/302 tests); update PROJECT_ROADMAP.md with reviewed V3 roadmap (Track A/B), task statuses (preserving V2-06/V2-07 as BLOCKED), and four additional unresolved decisions (DEC-V3-01..04). No code, SQL, config, or data changes.
+Changed files / actual diff:
+- docs/database-design.md (§3.3 telemetry column types/FK/default reconciled to migration 003; §9 Implemented/Planned tables reconciled to V2 HEAD 5981473 and 302 mocked tests)
+- PROJECT_ROADMAP.md (v3.0-draft revision header, V3 Track A/B roadmap tables, DEC-V3-01..04 unresolved decisions, V2-09 SHA and historical checkpoint clarification, Section 5 checkpoint updated, DE-01 log entry appended)
+Tests (commands, results, limitations):
+- Docs-only change; no Python/SQL/config files touched. git diff --check passed (exit 0). Prior read-only pytest run verified 302 passed in 3.30s.
+Reviewer (independent or self-review) and verdict: Self-review — verified exact diff scope limited to docs/database-design.md and PROJECT_ROADMAP.md; V2-06 and V2-07 preserved as BLOCKED.
+Local commit SHA (if any; record after commit): Pending commit immediately following this checkpoint update (owner-authorized local commit).
+Uncommitted or interrupted work: None after DE-01 commit.
+Blockers / decision required: Owner approval required before starting any DE-02..05 / INT-00..05 task.
+Next eligible task: Await owner approval (no further tasks authorized).
 Push or merge performed: NO
 ```

@@ -262,11 +262,11 @@ A unified TimescaleDB hypertable for all five device categories.
 | Column | Type | Constraints |
 |---|---|---|
 | event_id | UUID | NOT NULL |
-| device_id | UUID | NOT NULL |
+| device_id | UUID | NOT NULL, FK → devices |
 | timestamp | TIMESTAMPTZ | NOT NULL; partitioning column |
-| ingested_at | TIMESTAMPTZ | NOT NULL |
+| ingested_at | TIMESTAMPTZ | NOT NULL, DEFAULT NOW() |
 | sequence_number | BIGINT | NOT NULL |
-| device_type | VARCHAR(50) | NOT NULL, CHECK |
+| device_type | TEXT | NOT NULL, CHECK |
 | measurements | JSONB | NOT NULL |
 
 The `measurements` JSONB object contains category-specific readings.
@@ -465,31 +465,33 @@ If database persistence fails, do not send the application-level acknowledgment.
 
 ### Implemented
 
+*(Status reconciled against `feature/mqtt-subscriber` `HEAD` `5981473bed7faf5e0c83d06d6a42997a70ffd00e`; local Python/SQL implementations are verified with mocked unit tests only where live integration is noted pending.)*
+
 | Component | Migration | Status |
 |---|---|---|
 | Organization hierarchy | 001 | Implemented |
 | Device management | 002 | Implemented |
 | Automatic device-state creation | 002 | Implemented |
-| Local migration runner (`migrations.py`) | 001–003 | Implemented |
+| Local migration runner (`migrations.py`) | 001–003 | Implemented locally (`001–003` immutable baseline + atomic incremental prefix runner, `V2-08`; live DB pending) |
 | Deterministic POC provisioning (`provision.py`) | — | Implemented |
 | Telemetry hypertable | 003 | Implemented |
 | Event deduplication table | 003 | Implemented |
 | Telemetry quarantine table | 003 | Implemented |
 | Python telemetry schemas | — | Implemented |
-| Database connection pool | — | Implemented |
-| Telemetry persistence repository | — | Implemented |
-| MQTT subscriber and manual acknowledgment after persistence, deduplication, or quarantine | — | Implemented |
-| Invalid telemetry quarantine repository (including Base64 fallback and disambiguation) | — | Implemented |
-| Mocked unit tests (`ingestion/tests` + `simulator/tests`) | — | 204 tests passing (24 schema tests; mocked DB/MQTT) |
+| Database connection pool | — | Implemented (bounded connect/pool/lock/statement timeouts, `V2-02`) |
+| Telemetry persistence repository | — | Implemented locally: confirmed transaction/pool exit (`V2-01`) + transactional `FOR SHARE` device registry validation (`V2-04`; live DB pending) |
+| MQTT subscriber and manual QoS 1 acknowledgment | — | Implemented locally: single reconnect supervisor, readiness latch, pre-SUBACK QoS 1 buffer, bounded timeouts (`V2-02`), duplicate JSON-key rejection (`V2-03`), unexpected-topic quarantine (`V2-05`; live broker/DB pending) |
+| Invalid telemetry quarantine repository (including Base64 fallback and disambiguation) | — | Implemented locally (`e0ca9ce`, `V2-03`, `V2-05`; live DB pending) |
+| Internal read-only historical & latest telemetry queries (`analytics/readings.py`) | — | Implemented locally (`V2-09`; no public API; live DB pending) |
+| Mocked unit tests (`ingestion/tests` + `simulator/tests` + `analytics/tests`) | — | 302 tests passing (271 ingestion, 26 simulator, 5 analytics; mocked DB/MQTT) |
 
 ### Planned / Not Yet Implemented
 
-- Alerts database table.
-- Database-backed device, lifecycle, and tenant/site ownership validation (`DQ-007` / `ING-010` / `ING-011`).
-- Automatic MQTT/database recovery (`HIGH-01` design pending approval in `docs/mqtt-recovery-design.md`).
-- Device offline-status monitoring.
-- Automatic data-retention policies.
-- Isolated real-PostgreSQL integration and end-to-end tests (`QA-008`–`010`).
+- Alerts database table (`DEC-DE-08`).
+- Device offline-status transition scheduler (`OPS-002`; query-time freshness only today).
+- Automatic data-retention policies (`DEC-DE-04`; 90d telemetry/dedup and 30d quarantine are design targets only).
+- Operational `Device → Entity → Room` integration and Migration `004` (pending Software Team contracts `DEC-SW-*` and `DEC-INT-01`).
+- Isolated real PostgreSQL/TimescaleDB & live Mosquitto integration tests (`V2-06` / `V2-07` — `BLOCKED` pending WSL2 Docker runtime).
 
 
 ## 10. Future Extensions
