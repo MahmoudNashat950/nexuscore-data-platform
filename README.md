@@ -29,11 +29,11 @@ realistic smart-building telemetry.
 - [x] Database schema (migrations 001–003 and incremental migration runner capability)
 - [x] POC building and device provisioning
 - [x] Device simulator
-- [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; TimescaleDB chunk-prefixed FK fix committed; live DB integration verified in DE-02)
+- [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; TimescaleDB chunk-prefixed FK fix committed; live PostgreSQL/TimescaleDB & Mosquitto integration verified in DE-02 and DE-03)
 - [x] Internal read-only historical & latest telemetry queries (`analytics/readings.py`; live DB verified in DE-02)
 - [x] Standalone Simulated Dashboard Demo (`dashboard/` + `infrastructure/docker-compose.demo.yml`; clearly labeled simulated data, loopback-only `127.0.0.1:8080`, zero Software Backend integration)
+- [x] Live MQTT broker integration & sustained 100-device workload (`DE-03` / `V2-07`: 300 events at `9.99 events/s`, zero loss, in disposable QA stack)
 - [ ] Backend APIs (production `API-001–007` remains blocked on `DEC-DE-09` / `DEC-SW-07`)
-- [ ] Live MQTT broker integration & sustained workload (`DE-03` / `V2-07`)
 - [ ] Data retention activation (`DEC-DE-04`) and AI modeling (`AI-00`)
 
 ## Getting Started
@@ -133,5 +133,5 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 \
 
 Current limitations:
 - Automatic data-retention policies for `telemetry`, `event_deduplication`, and `telemetry_quarantine` are design targets only and are not yet implemented (`DEC-DE-04`).
-- Live PostgreSQL/TimescaleDB integration tests (`DE-02` / `V2-06`, 15 tests) pass in the disposable QA stack (`infrastructure/docker-compose.test.yml`), while live MQTT broker failure-injection & sustained workload tests (`DE-03` / `V2-07`) remain pending.
+- Live PostgreSQL/TimescaleDB integration tests (`DE-02` / `V2-06`, 15 tests) and live Mosquitto + TimescaleDB E2E/recovery/100-device sustained workload tests (`DE-03` / `V2-07`, 4 tests) pass in the disposable QA stack (`infrastructure/docker-compose.test.yml`); combined suite `356 passed in 36.90s`.
 - In-process MQTT session continuity tracking detects session loss across reconnects within one process run, not across full process restarts.

@@ -42,15 +42,15 @@ After activation use the following queue as the actionable overlay to the origin
 | Sequence | Acceptance unit | Readiness after activation | Required evidence / boundaries |
 |---|---|---|---|
 | V2-00 | Reconcile HEAD, status and roadmap | DONE | Verified `adeba36ed83a2a3a4ccee086c9994a20311e2d36`, 13 local commits ahead of `c57f116`, 204 baseline tests passed in 1.53s, only owner-supplied `PROJECT_ROADMAP.md` modified; V2 activation recorded |
-| V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | IMPLEMENTED / INTEGRATION_PENDING | `telemetry.py` exits outer `conn.transaction()`, checks `conn.closed`, and exits `pool.connection()` before returning insert or duplicate; 220 mocked unit tests pass (194 ingestion, 26 simulator); independent reviewer `d95e90ee` PASS; live DB integration pending |
-| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | IMPLEMENTED / INTEGRATION_PENDING | Single reconnect owner (`reconnect_on_failure=False`), generation & per-session latch, bounded DB/MQTT timeouts, interruptible exponential jitter backoff (overflow-safe), pre-SUBACK QoS 1 buffering & FIFO drain, QoS 0 downgrade/auth/schema/session-loss fail-closed, graceful `SIGINT`/`SIGTERM` shutdown; 243 mocked unit tests pass; independent reviewer `6b2b973f` PASS after fixing 4 findings; live broker/DB tests pending |
-| V2-03 | DQ-011 duplicate keys (Order 09 implementation) | IMPLEMENTED / INTEGRATION_PENDING | Shared `reject_duplicate_json_keys` / `DuplicateJsonKeyError` in `quarantine.py` & `mqtt_subscriber.py` (caught before `ValueError`), lossless Base64 wrap + `NULL` metadata UUIDs, scalar & invalid legacy Base64 tests; 263 mocked unit tests pass; independent reviewer `759db6dc` PASS; live DB verification pending |
-| V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | IMPLEMENTED / INTEGRATION_PENDING | `telemetry.py` locks `public.devices` (`FOR SHARE`), validates active lifecycle, canonical `(tenant_id, site_id)` UUID scope, `device_type`, and same-device duplicate `event_id` (quarantining conflicts/unknown/inactive via `DeviceRegistryError` before ACK); confirmed-FK recheck without misclassifying ambiguous errors; 278 mocked unit tests pass; independent reviewer `99c9d4c1` PASS WITH NOTES (all polish notes applied); live DB verification pending |
-| V2-05 | REL-007 unexpected topics (Order 05) | IMPLEMENTED / INTEGRATION_PENDING | `mqtt_subscriber.py` matches topic via `mqtt.topic_matches_sub`, quarantines unexpected/obsolete topics via `save_quarantine(..., force_raw=True)` (exact wire bytes + bounded reason), never enters telemetry persistence or calls `unsubscribe`, logs QoS 0 policy violation, ACKs QoS 1 only after durable commit, trips latch on failure; 287 mocked unit tests pass; live broker verification pending |
-| V2-06 | QA-008 disposable DB capability (Order 10) | BLOCKED | Read-only diagnostics on `Ubuntu-Recovery` (`6.6.114.1-microsoft-standard-WSL2`, `systemd=true`): `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto` all missing. Owner-side fix: enable Docker Desktop WSL2 integration for `Ubuntu-Recovery` (or start a disposable local PostgreSQL+TimescaleDB container/service on isolated ports/volumes) before running V2-06/V2-07 live integration |
-| V2-07 | QA-009–011 (Orders 11/12) | BLOCKED | Blocked on V2-06 isolated Docker/TimescaleDB/Mosquitto runtime availability |
-| V2-08 | DB-012 runner (Order 16 implementation) | IMPLEMENTED / INTEGRATION_PENDING | `migrations.py` supports immutable 001–003 baseline enforcement, strictly ordered checksummed prefix validation, atomic single-transaction pending batch apply under advisory lock `pg_advisory_xact_lock(61001, 3)`, nontransactional DDL rejection, and rollback; 10 new fixture tests in `test_migrations.py` (297 total passed); no production `004+` SQL added; live DB acceptance pending V2-06 |
-| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | IMPLEMENTED / INTEGRATION_PENDING | Implemented `analytics/readings.py` (`query_historical_readings`, `query_latest_readings`, `classify_freshness`, `encode_cursor`/`decode_cursor`) with read-only transactions, `statement_timeout`, actual `devices`/`rooms`/`device_state` joins, mandatory `tenant_id`, 90-day half-open UTC bounds, 100/1000 keyset pagination bound to filter hash, ratified POC units (`air_quality="unknown"`), and `never_seen`/`fresh`/`stale`/`clock_anomaly` freshness; 5 unit tests in `analytics/tests/test_readings.py` (302 total passed); wired into CI; no public API; live DB verification pending V2-06 |
+| V2-01 | REL-008 confirmed transaction outcomes (part of Order 02) | DONE | `telemetry.py` exits outer `conn.transaction()`, checks `conn.closed`, and exits `pool.connection()` before returning insert or duplicate; independent reviewer `d95e90ee` PASS; live DB & MQTT integration verified in `DE-02`/`DE-03` (`d9ee79c`, `c8a0579`) |
+| V2-02 | REL-001–006,009–010 / INF-007 supervisor and subscription readiness (Orders 02/04) | DONE | Single reconnect owner (`reconnect_on_failure=False`), generation & per-session latch, bounded DB/MQTT timeouts, interruptible exponential jitter backoff (overflow-safe), pre-SUBACK QoS 1 buffering & FIFO drain, QoS 0 downgrade/auth/schema/session-loss fail-closed, graceful `SIGINT`/`SIGTERM` shutdown; independent reviewer `6b2b973f` PASS; live Mosquitto persistent-session recovery verified in `DE-03` (`c8a0579`) |
+| V2-03 | DQ-011 duplicate keys (Order 09 implementation) | DONE | Shared `reject_duplicate_json_keys` / `DuplicateJsonKeyError` in `quarantine.py` & `mqtt_subscriber.py` (caught before `ValueError`), lossless Base64 wrap + `NULL` metadata UUIDs, scalar & invalid legacy Base64 tests; independent reviewer `759db6dc` PASS; live DB & MQTT quarantine verified in `DE-02`/`DE-03` (`d9ee79c`, `c8a0579`) |
+| V2-04 | DQ-007 / ING-010–011 (Orders 07/08) | DONE | `telemetry.py` locks `public.devices` (`FOR SHARE`), validates active lifecycle, canonical `(tenant_id, site_id)` UUID scope, `device_type`, and same-device duplicate `event_id`; TimescaleDB chunk-prefixed FK fix (`c5a8c34`); independent reviewer `99c9d4c1` PASS WITH NOTES; live `FOR SHARE`/TOCTOU & FK tests verified in `DE-02`/`DE-03` (`d9ee79c`, `c8a0579`) |
+| V2-05 | REL-007 unexpected topics (Order 05) | DONE | `mqtt_subscriber.py` matches topic via `mqtt.topic_matches_sub`, quarantines unexpected/obsolete topics via `save_quarantine(..., force_raw=True)` (exact wire bytes + bounded reason), never enters telemetry persistence or calls `unsubscribe`; live Mosquitto obsolete-topic test verified in `DE-03` (`c8a0579`) |
+| V2-06 | QA-008 disposable DB capability (Order 10) | DONE | Disposable TimescaleDB `2.23.0-pg17` / PG `17.6` stack (`infrastructure/docker-compose.test.yml`) + 15 live integration tests (`d9ee79c`: migrations, incremental atomic rollback, provisioning idempotency, advisory locks, rollbacks, `FOR SHARE`/TOCTOU, JSONB/savepoint fallback, FK constraints, chunk pruning, read-only analytics & `statement_timeout`); all 15 passed |
+| V2-07 | QA-009–011 (Orders 11/12) | DONE | Disposable `qa-mosquitto` + `qa-timescaledb` E2E, unexpected-topic quarantine, persistent-session recovery after transient DB error, and 100-device 300-event sustained workload (`30.02s`, `9.99 events/s`, zero loss, zero unexpected quarantine) in `c8a0579`; combined suite `356 passed in 36.90s` |
+| V2-08 | DB-012 runner (Order 16 implementation) | DONE | `migrations.py` supports immutable 001–003 baseline enforcement, strictly ordered checksummed prefix validation, atomic single-transaction pending batch apply under advisory lock `pg_advisory_xact_lock(61001, 3)`, nontransactional DDL rejection, and rollback; live DB incremental rollback & advisory-lock contention verified in `DE-02` (`d9ee79c`) |
+| V2-09 | ANA-001–002 internal queries (Order 24 implementation) | DONE | Implemented `analytics/readings.py` with read-only transactions, `statement_timeout`, actual `devices`/`rooms`/`device_state` joins, mandatory `tenant_id`, 90-day half-open UTC bounds, 100/1000 filter-bound keyset pagination, ratified POC units (`air_quality="unknown"`), and freshness classification; 4 live PostgreSQL tests passed in `DE-02` (`d9ee79c`) |
 | V2-10 | DEV-003 incremental documentation / QA status | DONE (local implementation wave) | Updated README, design docs, AI decision-ID mapping (`DEC-AI-01`–`08`), CI test command, and roadmap checkpoints continuously across V2-00..V2-09; clearly distinguished local mocked verification from pending live integration |
 
 At every iteration choose the first eligible task, or another independent READY task if blocked. When runtime unavailable, continue independent local coding/testing; do not spin on the missing runtime. No extra framework, no repeated design documents just to consume capacity. Stop safely when no eligible work remains or capacity is exhausted. All other queue items remain at their original external/academic/deployment/retention/approval gates. No remote publication even when all local work passes.
@@ -72,9 +72,10 @@ At every iteration choose the first eligible task, or another independent READY 
 | Task ID | Maps To | Status | Dependencies | Scope & Acceptance Criteria |
 |---|---|---|---|---|
 | **DE-01** | `GAP-08` / `DEV-003` | `DONE` (owner-approved local commit) | None | Reconcile `docs/database-design.md` (§3.3 `telemetry` columns and §9 V2 status/302 tests) and record the reviewed V3 roadmap, task statuses, and `DEC-V3-01`–`04` in `PROJECT_ROADMAP.md`. No Python/SQL/config/data edits. |
-| **DE-02** | `V2-06` (`QA-008`) | `BLOCKED` (Runtime) | Owner enables WSL2 Docker / disposable DB | Disposable real PostgreSQL/TimescaleDB integration suite (`127.0.0.1:5433`, `tmpfs`, isolated credentials, advisory-lock concurrency, rollback, `FOR SHARE`, JSONB fallback, hypertable chunk pruning, `REV-04` port-guard handling). Blocked on WSL2 Docker runtime. |
-| **DE-03** | `V2-07` (`QA-009–011`) | `BLOCKED` (Runtime) | `DE-02` + disposable Mosquitto | Disposable real Mosquitto + TimescaleDB failure-injection, E2E, and 100-device (~10 events/s) workload (`127.0.0.1:1884`, disposable persistence volume). Blocked on `DE-02` + WSL2 Docker runtime. |
-| **DE-04** | `GATE-PR` (`DEC-DE-10`) | `BLOCKED` (Owner Auth) | `DE-01` (and ideally `DE-02`/`DE-03`) | Remote push of `feature/mqtt-subscriber` and remote CI verification (requires explicit owner push/merge authorization). |
+| **DE-02** | `V2-06` (`QA-008`) | `DONE` | Docker Desktop WSL2 integration enabled | Disposable real PostgreSQL `17.6` / TimescaleDB `2.23.0` integration suite (`infrastructure/docker-compose.test.yml`, zero host DB port, `tmpfs`) — 15/15 passed (`d9ee79c`), plus TimescaleDB chunk-prefixed FK compatibility fix (`c5a8c34`). |
+| **DE-03** | `V2-07` (`QA-009–011`) | `DONE` | `DE-02` + disposable Mosquitto | Disposable `qa-mosquitto` + `qa-timescaledb` E2E, unexpected-topic quarantine, persistent-session recovery, and 100-device 300-event sustained workload (`30.02s`, `9.99 events/s`, zero loss) — 4/4 passed (`c8a0579`); full combined suite `356 passed in 36.90s`. |
+| **DE-DEMO** | Standalone Dashboard Demo | `DONE` (Simulated Data) | `DE-02` + loopback `127.0.0.1:8080` | Executive/operations dashboard (`dashboard/` + `infrastructure/docker-compose.demo.yml`) with persistent `SIMULATED DEMO DATA` disclaimer, read-only SQL queries, rule-based non-AI insights, SVG trends, building/room views, quarantine monitor, and searchable device table (`73aa573`, `7b9847b`, `d2affd6`, `9ef5e34`). Live-verified end-to-end on `http://127.0.0.1:8080`. |
+| **DE-04** | `GATE-PR` (`DEC-DE-10`) | `BLOCKED` (Merge Auth) | Owner PR review & merge approval | Branch `feature/mqtt-subscriber` pushed to `origin` through `c8a0579` (no force-push/merge performed). PR review/merge requires explicit owner approval. |
 | **DE-05** | `DEC-DE-04` / `05` / `08` | `BLOCKED` (DE Policy) | `DE-02` + DE owner policy | Retention activation (`DEC-DE-04`), offline-transition scheduler (`OPS-002`), persistent cross-restart continuity marker, and `alerts` (`DEC-DE-08`). |
 
 ### Track B — Software Team / Joint Contract-Gated Tasks
@@ -199,16 +200,16 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | DE-01 approved and staged for local commit; awaiting owner approval for next task |
-| State | `DE-01` DONE (owner-approved local commit); `V2-06`/`V2-07` and Track B remain `BLOCKED` |
-| Expected HEAD | `5981473bed7faf5e0c83d06d6a42997a70ffd00e` (prior to DE-01 commit) |
-| Branch | `feature/mqtt-subscriber` |
-| Working tree | `docs/database-design.md` and `PROJECT_ROADMAP.md` staged for local DE-01 commit |
-| Last regression | 302 passed in 3.30s (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHON_DOTENV_DISABLED=1 ingestion/.venv/bin/python -B -m pytest -p no:cacheprovider -p no:tmpdir ingestion/tests simulator/tests analytics/tests`; verified in read-only assessment) |
-| Last review | Pre-Execution Architecture Review completed (read-only); independent reviews PASS on `GATE-REV`, `V2-01`–`V2-04`; self-review PASS on `V2-05`, `V2-08`, `V2-09` |
-| Next task | Await owner approval to enable WSL2 Docker runtime for `DE-02`/`V2-06` and `DE-03`/`V2-07`, authorize `DE-04`/`GATE-PR`, or provide Track B/decision approvals |
-| Remote publication | NOT AUTHORIZED |
-| Known blocker | `V2-06`/`V2-07` blocked: `Ubuntu-Recovery` WSL2 lacks `docker`, `docker.exe`, `/var/run/docker.sock`, `psql`, `postgres`, `mosquitto`. External (`DEC-SW-*`), `DEC-INT-01`, `DEC-V3-01`–`04`, academic (`DEC-AI-*`), alerts (`DEC-DE-08`), retention activation (`DEC-DE-04`), and publication (`DEC-DE-10` / `GATE-PR`) remain unapproved. |
+| Active task | Autonomous delivery completed for Standalone Dashboard Demo, `DE-02`, and `DE-03`; remaining items are policy/external/academic gates |
+| State | `DE-01`, `DE-02`/`V2-06`, `DE-03`/`V2-07`, `V2-01`–`05`, `V2-08`–`09`, and `DE-DEMO` DONE; `DE-04` (merge), `DE-05`, Track B (`INT-00`–`05`), and `AI-00` remain `BLOCKED` |
+| Expected HEAD | `c8a0579` (prior to this roadmap/README sync commit) |
+| Branch | `feature/mqtt-subscriber` (tracking `origin/feature/mqtt-subscriber`) |
+| Working tree | `PROJECT_ROADMAP.md` and `README.md` updated for checkpoint commit |
+| Last regression | Host mocked: `337 passed, 19 skipped in 3.84s`; Live combined (`DE-03` disposable stack): `356 passed in 36.90s` (`337` mocked + `11` live DB + `4` live analytics + `4` live MQTT) |
+| Last review | Self-review on Dashboard Demo & `DE-03`; read-only DE-02 review completed; independent reviews PASS on `GATE-REV`, `V2-01`–`04` |
+| Next task | All currently unblocked DE implementation/verification items complete; await owner/Software Team/academic decisions for `DE-04` (PR merge), `DE-05`, `INT-00`–`05`, and `AI-00` |
+| Remote publication | `feature/mqtt-subscriber` pushed through `c8a0579` (no merge/force-push) |
+| Known blocker | Remaining items gated externally: `DE-04` (PR merge approval), `DE-05` (`DEC-DE-04`/`05`/`08` policy approvals), `INT-00`–`05` (`DEC-SW-*`, `DEC-INT-01`, `DEC-V3-01`–`04`), `AI-00` (`DEC-AI-01`–`08`). Note: existing host `nexuscore-mosquitto` remains in Exit 3 crash loop due to stale `"Ubuntu"` WSL bind mount (untouched by design; disposable QA broker works cleanly). |
 | Interrupted work | None |
 
 ### Progress log (append one entry per task or checkpoint)
@@ -634,4 +635,24 @@ Uncommitted or interrupted work: None after DE-01 commit.
 Blockers / decision required: Owner approval required before starting any DE-02..05 / INT-00..05 task.
 Next eligible task: Await owner approval (no further tasks authorized).
 Push or merge performed: NO
+```
+
+```text
+Date/time (with timezone): 2026-12-20T01:05:00+02:00
+Task ID and status: DE-02/V2-06, DE-DEMO (Dashboard Demo), DE-03/V2-07 — DONE
+Base HEAD / branch: 037115e30610d3bdeb9eb73c50fbd493c3eb69e1 / feature/mqtt-subscriber
+Scope and acceptance criteria:
+- DE-02 / V2-06: Disposable PostgreSQL 17.6 / TimescaleDB 2.23.0 integration suite (`infrastructure/docker-compose.test.yml`, 15 tests) + TimescaleDB chunk-prefixed FK compatibility fix (`c5a8c34`, `d9ee79c`).
+- DE-DEMO: Standalone simulated executive/operations dashboard (`dashboard/queries.py`, `dashboard/demo_feeder.py`, `dashboard/server.py`, `dashboard/static/*`, `infrastructure/docker-compose.demo.yml`, `README.md`, CI update) live-verified on `http://127.0.0.1:8080` (`73aa573`, `7b9847b`, `d2affd6`, `9ef5e34`).
+- DE-03 / V2-07: Live disposable Mosquitto + TimescaleDB E2E, unexpected-topic quarantine, persistent-session recovery after transient DB error, and 100-device 300-event sustained workload (`30.02s`, `9.99 events/s`, zero loss, zero unexpected quarantine) (`c8a0579`).
+Tests (commands, results, limitations):
+- Host mocked suite: `337 passed, 19 skipped in 3.84s`.
+- Live disposable QA combined suite (DE-03): `356 passed in 36.90s` (`0 failed`, `0 skipped`).
+- Live demo stack verification: HTML/CSS/JS `200 OK`, health `ok`, 100 devices (91 fresh / 6 stale / 3 never-seen), 5 rule-based insights, 24 trend buckets, 6 quarantined rows, live tick advance `2510 -> 2601` accepted events.
+- Existing host `nexuscore-timescaledb`, `nexuscore-mosquitto`, `infrastructure_nexuscore_db_data`, and `infrastructure_default` untouched.
+Reviewer (independent or self-review) and verdict: Self-review on DE-DEMO & DE-03; read-only review on DE-02.
+Local commit SHAs: c5a8c34, d9ee79c, 73aa573, 7b9847b, d2affd6, 9ef5e34, c8a0579 (plus pending docs sync commit).
+Push or merge performed: PUSHED to origin/feature/mqtt-subscriber (no merge, rebase, or force-push).
+Blockers / decision required: DE-04 (PR merge), DE-05 (`DEC-DE-04`/`05`/`08`), Track B (`INT-00`–`05`, `DEC-SW-*`, `DEC-INT-01`, `DEC-V3-01`–`04`), and `AI-00` (`DEC-AI-01`–`08`) remain externally blocked.
+Next eligible task: None currently unblocked.
 ```
