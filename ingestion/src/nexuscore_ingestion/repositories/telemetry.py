@@ -1,4 +1,5 @@
 import json
+import re
 from uuid import UUID
 
 from psycopg import OperationalError, errors
@@ -10,6 +11,17 @@ from nexuscore_ingestion.schemas import TelemetryEvent
 _DEVICE_FK_CONSTRAINTS = frozenset(
     {"fk_event_deduplication_device", "fk_telemetry_device"}
 )
+_TIMESCALE_CHUNK_FK_RE = re.compile(r"\A[0-9]+_[0-9]+_(?P<name>[A-Za-z0-9_]+)\Z")
+
+
+def _is_device_fk_constraint(constraint_name: str | None) -> bool:
+    """Match exact device FK names or TimescaleDB '<chunk>_<id>_<name>' clones."""
+    if not isinstance(constraint_name, str) or not constraint_name:
+        return False
+    if constraint_name in _DEVICE_FK_CONSTRAINTS:
+        return True
+    match = _TIMESCALE_CHUNK_FK_RE.fullmatch(constraint_name)
+    return match is not None and match.group("name") in _DEVICE_FK_CONSTRAINTS
 
 
 class DeviceRegistryError(ValueError):
@@ -185,7 +197,7 @@ def save_telemetry(event: TelemetryEvent) -> bool:
                 raise OperationalError("Telemetry commit could not be confirmed")
     except errors.ForeignKeyViolation as exc:
         constraint = getattr(getattr(exc, "diag", None), "constraint_name", None)
-        if constraint in _DEVICE_FK_CONSTRAINTS and _confirm_device_missing(
+        if _is_device_fk_constraint(constraint) and _confirm_device_missing(
             event.device_id
         ):
             raise DeviceRegistryError(f"Unknown device_id {event.device_id}") from exc

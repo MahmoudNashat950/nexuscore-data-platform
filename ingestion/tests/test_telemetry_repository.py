@@ -171,7 +171,49 @@ def test_save_telemetry_device_type_mismatch_raises_domain_error(conn, event):
         telemetry_repository.save_telemetry(event)
 
 
-@pytest.mark.parametrize("constraint", ["fk_event_deduplication_device", "fk_telemetry_device"])
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        "fk_telemetry_device",
+        "3_3_fk_telemetry_device",
+        "123_456_fk_telemetry_device",
+        "fk_event_deduplication_device",
+        "7_12_fk_event_deduplication_device",
+    ],
+)
+def test_is_device_fk_constraint_accepts_exact_and_chunk_prefixed_names(constraint):
+    assert telemetry_repository._is_device_fk_constraint(constraint) is True
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        None,
+        "",
+        "fk_other",
+        "fk_devices_room_hierarchy",
+        "3_3_fk_other",
+        "3_3_fk_telemetry_device_extra",
+        "prefix_fk_telemetry_device",
+        "3_fk_telemetry_device",
+        "3_3_3_fk_telemetry_device",
+        "3_3_fk_telemetry_device\n",
+        "٣_٣_fk_telemetry_device",
+    ],
+)
+def test_is_device_fk_constraint_rejects_unrelated_or_malformed_names(constraint):
+    assert telemetry_repository._is_device_fk_constraint(constraint) is False
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        "fk_event_deduplication_device",
+        "fk_telemetry_device",
+        "3_3_fk_telemetry_device",
+        "7_12_fk_event_deduplication_device",
+    ],
+)
 def test_confirmed_device_fk_violation_raises_domain_error(conn, event, constraint):
     fk_error = errors.ForeignKeyViolation("missing device")
     with patch.object(type(fk_error), "diag", new=Mock(constraint_name=constraint)):
@@ -184,21 +226,38 @@ def test_confirmed_device_fk_violation_raises_domain_error(conn, event, constrai
             telemetry_repository.save_telemetry(event)
 
 
-def test_ambiguous_fk_violation_or_failed_recheck_propagates(conn, event):
-    fk_error = errors.ForeignKeyViolation("other fk")
-    with patch.object(type(fk_error), "diag", new=Mock(constraint_name="fk_other")):
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        "fk_other",
+        "3_3_fk_other",
+        "prefix_fk_telemetry_device",
+        "3_3_fk_telemetry_device_extra",
+        None,
+    ],
+)
+def test_unrelated_or_malformed_fk_propagates_without_recheck(conn, event, constraint):
+    fk_error = errors.ForeignKeyViolation("unrelated fk")
+    with patch.object(type(fk_error), "diag", new=Mock(constraint_name=constraint)):
         conn.execute.side_effect = [
             _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
             fk_error,
         ]
         with pytest.raises(errors.ForeignKeyViolation):
             telemetry_repository.save_telemetry(event)
+    assert conn.execute.call_count == 2
 
+
+@pytest.mark.parametrize(
+    "constraint",
+    ["fk_event_deduplication_device", "3_3_fk_telemetry_device"],
+)
+def test_ambiguous_fk_violation_or_failed_recheck_propagates(conn, event, constraint):
     present_fk = errors.ForeignKeyViolation("race")
     with patch.object(
         type(present_fk),
         "diag",
-        new=Mock(constraint_name="fk_event_deduplication_device"),
+        new=Mock(constraint_name=constraint),
     ):
         conn.execute.side_effect = [
             _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
@@ -212,7 +271,7 @@ def test_ambiguous_fk_violation_or_failed_recheck_propagates(conn, event):
     with patch.object(
         type(recheck_error),
         "diag",
-        new=Mock(constraint_name="fk_event_deduplication_device"),
+        new=Mock(constraint_name=constraint),
     ):
         conn.execute.side_effect = [
             _cursor((TENANT_UUID, SITE_UUID, "environmental_sensor", "active")),
