@@ -1,8 +1,9 @@
-# DE-04 (`GATE-PR` / PR #11) — Readiness Summary for Owner Review
+# DE-04 (`GATE-PR` / PR #11) — Integrated Baseline Summary
 
-- **Branch:** `feature/mqtt-subscriber` → target `develop` (PR #11)
-- **Merge Status:** **`BLOCKED` — Requires explicit owner review and merge authorization.** No merge, rebase, or force-push has been performed.
-- **Remote Push Status:** Pushed cleanly to `origin/feature/mqtt-subscriber`.
+- **Branch:** `feature/mqtt-subscriber` (`5b2c381`) → merged into `develop` (PR #11)
+- **Merge Status:** **`DONE` — Merged into `develop` at `35cb755256976e42ab6bc6300d7e9996c5027b91` (`2026-12-20`).**
+- **CI Verification on `develop`:** GitHub Actions run `50560145107` (`Validate Project` + `Python Tests`) completed with `success`.
+- **Branch Preservation:** `feature/mqtt-subscriber` preserved at `5b2c3814ce48e0b7692a63b35758857765ce73c6`; post-merge V3 offline scaffolds continue on `feature/post-merge-v3-scaffolds`.
 
 ---
 
@@ -30,9 +31,9 @@
 
 ---
 
-## Owner Merge Checklist (`GATE-PR`)
+## Owner Merge Checklist (`GATE-PR` — Completed)
 
-- [ ] Confirm GitHub Actions CI (`validate` + `python-tests`) is green on `origin/feature/mqtt-subscriber`.
-- [ ] Review diff scope across commits since `05bed28` (`develop`).
-- [ ] Confirm no secrets, `.env` files, or unapproved SQL migrations (`004+`) exist.
-- [ ] Explicitly authorize merge of PR #11 into `develop`.
+- [x] Confirm GitHub Actions CI (`validate` + `python-tests`) is green on `origin/feature/mqtt-subscriber` and merged `develop` (run `50560145107`).
+- [x] Review diff scope across commits since `05bed28` (`develop`).
+- [x] Confirm no secrets, `.env` files, or unapproved SQL migrations (`004+`) exist.
+- [x] Explicitly authorize and complete merge of PR #11 into `develop` (`35cb755`).
