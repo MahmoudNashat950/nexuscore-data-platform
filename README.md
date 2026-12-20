@@ -32,7 +32,7 @@ realistic smart-building telemetry.
 - [x] Device simulator
 - [x] Telemetry ingestion (local implementation complete: validation, duplicate-key rejection, transactional device registry checks, unexpected-topic quarantine, MQTT recovery supervisor & QoS 1 readiness; TimescaleDB chunk-prefixed FK fix committed; live PostgreSQL/TimescaleDB & Mosquitto integration verified in DE-02 and DE-03)
 - [x] Internal read-only historical, latest, health/lag, and POC domain analytics (`analytics/readings.py`, `analytics/metrics.py`, `analytics/domain_metrics.py`; live DB verified)
-- [x] Standalone Simulated Dashboard Demo (`dashboard/` + `infrastructure/docker-compose.demo.yml`; clearly labeled simulated data, loopback-only `127.0.0.1:8080`, zero Software Backend integration)
+- [x] Standalone Simulated BI Dashboard Demo (`dashboard/` + `infrastructure/docker-compose.demo.yml`; 9-view Business Intelligence UX, categorized AI business question catalog & 7 read-only agent tool contracts, persistent `SIMULATED DEMO DATA` disclaimer, loopback-only `127.0.0.1:8080`, zero Software Backend or live LLM integration)
 - [x] Live MQTT broker integration & sustained 100-device workload (`DE-03` / `V2-07`: 300 events at `9.99 events/s`, zero loss, in disposable QA stack)
 - [x] Candidate `v2.0` integration contracts, dry-run metadata reconciliation planner & handoff specs (`contracts_v2.py`, `metadata_reconciler.py`, `docs/integration-contracts-and-migration-004-spec.md`, `docs/de05-policies-and-operations-design.md`, `docs/graduation-readiness-and-demo-guide.md`, `docs/pr-11-readiness-summary.md`)
 - [x] Offline AI dataset, causal features, forecasting baselines & `SIM-012` seeded synthetic anomaly benchmark scaffold (`ai/`, pure stdlib; **pending academic approval `DEC-AI-01..08`**)
@@ -124,7 +124,7 @@ unset DEMO_POSTGRES_PASSWORD
 
 ### Automated Tests and Limitations
 
-Run the isolated unit test suite (365 mocked tests across `ingestion/tests`,
+Run the isolated unit test suite (367 mocked tests across `ingestion/tests`,
 `simulator/tests`, `analytics/tests`, `dashboard/tests`, and `ai/tests`) from
 the repository root without a running broker or database:
 
