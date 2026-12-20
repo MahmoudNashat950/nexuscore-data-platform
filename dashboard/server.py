@@ -22,7 +22,7 @@ from uuid import UUID
 from psycopg_pool import ConnectionPool
 
 from analytics.readings import DEFAULT_FRESHNESS_SECONDS, MEASUREMENT_UNITS
-from dashboard import ai_readiness, bi_intelligence, demo_feeder, queries
+from dashboard import ai_readiness, bi_intelligence, demo_feeder, ops_center, queries
 from nexuscore_ingestion.config import settings
 from nexuscore_ingestion.database import _configure_connection
 from nexuscore_ingestion.provision import TENANT_ID
@@ -347,7 +347,32 @@ def make_handler(
                     self._send_json(HTTPStatus.OK, payload, head_only=head_only)
                     return
 
+                if path == "/api/demo/device-detail":
+                    device_id = _parse_optional_uuid(params, "device_id")
+                    if device_id is None:
+                        raise BadRequestError("'device_id' is required")
+                    hours = _parse_int_param(params, "hours", 24, 1, 24)
+                    threshold = _parse_positive_float_param(
+                        params, "freshness_threshold", DEFAULT_FRESHNESS_SECONDS
+                    )
+                    with db_pool.connection() as conn:
+                        payload = ops_center.fetch_device_troubleshooting(
+                            conn,
+                            tenant_id=tenant_id,
+                            device_id=device_id,
+                            hours=hours,
+                            freshness_threshold_seconds=threshold,
+                        )
+                    self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"}, head_only=head_only)
+            except LookupError as exc:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"error": str(exc)},
+                    head_only=head_only,
+                )
             except (BadRequestError, ValueError) as exc:
                 self._send_json(
                     HTTPStatus.BAD_REQUEST,

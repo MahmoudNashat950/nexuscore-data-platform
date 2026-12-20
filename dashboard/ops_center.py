@@ -1,0 +1,485 @@
+"""Engineering Operations Center read-only queries (Phase 1: Troubleshooting, Commissioning, Export).
+
+All queries execute inside ``SET TRANSACTION READ ONLY`` with explicit
+``statement_timeout``, mandatory ``tenant_id`` scoping, and bounded row limits.
+Missing telemetry is surfaced explicitly as UNKNOWN (never healthy), and zero
+hardware fault or predictive failure claims are fabricated.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from analytics.domain_metrics import detect_downtime_gaps
+from analytics.readings import (
+    DEFAULT_FRESHNESS_SECONDS,
+    DEFAULT_STATEMENT_TIMEOUT_MS,
+    MEASUREMENT_UNITS,
+    FreshnessStatus,
+    classify_freshness,
+)
+from dashboard import queries
+
+
+MAX_DEVICE_DETAIL_HOURS = 24
+MAX_DEVICE_HISTORY_ROWS = 2000
+MAX_TREND_POINTS = 96
+MAX_RECENT_READINGS = 15
+MAX_DEVICE_QUARANTINE_ROWS = 15
+
+PRIMARY_METRIC_BY_TYPE: dict[str, tuple[str, str]] = {
+    "energy_meter": ("power", "W"),
+    "hvac": ("power", "W"),
+    "smart_lighting": ("power", "W"),
+    "environmental_sensor": ("temperature", "°C"),
+    "occupancy_sensor": ("occupancy", "bool"),
+}
+
+HARDWARE_FAULT_UNKNOWN_NOTE = (
+    "Physical hardware fault or imminent failure state is UNKNOWN — POC telemetry contains no "
+    "hardware breakdown or maintenance work-order ground truth (predictive failure is not claimed)."
+)
+
+
+def _is_finite_number(val: object) -> bool:
+    return (
+        isinstance(val, (int, float))
+        and not isinstance(val, bool)
+        and math.isfinite(float(val))
+    )
+
+
+def _downsample_points(points: list[dict[str, Any]], max_points: int) -> list[dict[str, Any]]:
+    if len(points) <= max_points:
+        return points
+    step = (len(points) - 1) / (max_points - 1)
+    selected = [points[round(i * step)] for i in range(max_points)]
+    return selected
+
+
+def fetch_device_troubleshooting(
+    conn: psycopg.Connection,
+    *,
+    tenant_id: UUID,
+    device_id: UUID,
+    hours: int = 24,
+    reference_time: datetime | None = None,
+    freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+) -> dict[str, Any]:
+    """Return bounded, tenant-scoped troubleshooting evidence for one provisioned device."""
+    window_hours = queries._require_positive_int("hours", hours, MAX_DEVICE_DETAIL_HOURS)
+    if (
+        not isinstance(freshness_threshold_seconds, (int, float))
+        or isinstance(freshness_threshold_seconds, bool)
+        or not math.isfinite(float(freshness_threshold_seconds))
+        or float(freshness_threshold_seconds) <= 0
+    ):
+        raise ValueError("freshness_threshold_seconds must be finite and positive")
+
+    if reference_time is not None and (
+        reference_time.tzinfo is None or reference_time.utcoffset() is None
+    ):
+        raise ValueError("reference_time must be timezone-aware")
+    ref_time = (
+        reference_time.astimezone(UTC)
+        if reference_time is not None
+        else datetime.now(UTC)
+    )
+    start_time = ref_time - timedelta(hours=window_hours)
+
+    with queries._read_only_tx(conn, statement_timeout_ms):
+        dev_row = conn.execute(
+            """
+            SELECT
+                d.device_id,
+                d.device_code,
+                d.tenant_id,
+                d.site_id,
+                r.building_id,
+                b.name AS building_name,
+                r.floor_id,
+                f.name AS floor_name,
+                f.floor_number,
+                d.room_id,
+                r.name AS room_name,
+                r.room_type,
+                d.device_type,
+                d.lifecycle_status,
+                ds.connectivity_status,
+                ds.last_event_timestamp,
+                ds.last_seen_at,
+                ds.latest_measurements
+            FROM public.devices AS d
+            JOIN public.rooms AS r
+              ON r.room_id = d.room_id
+             AND r.tenant_id = d.tenant_id
+             AND r.site_id = d.site_id
+            JOIN public.buildings AS b
+              ON b.building_id = r.building_id
+             AND b.tenant_id = d.tenant_id
+             AND b.site_id = d.site_id
+            JOIN public.floors AS f
+              ON f.floor_id = r.floor_id
+             AND f.tenant_id = d.tenant_id
+             AND f.building_id = r.building_id
+            LEFT JOIN public.device_state AS ds
+              ON ds.device_id = d.device_id
+            WHERE d.tenant_id = %s
+              AND d.device_id = %s
+            """,
+            (tenant_id, device_id),
+        ).fetchone()
+
+        if dev_row is None:
+            raise LookupError(f"Device '{device_id}' not found in tenant scope")
+
+        history_rows = conn.execute(
+            """
+            SELECT event_id, timestamp, ingested_at, sequence_number, measurements
+            FROM public.telemetry
+            WHERE device_id = %s
+              AND timestamp >= %s
+              AND timestamp < %s
+            ORDER BY timestamp DESC, event_id DESC
+            LIMIT %s
+            """,
+            (device_id, start_time, ref_time, MAX_DEVICE_HISTORY_ROWS + 1),
+        ).fetchall()
+
+        # Safe tenant attribution: strictly filter to this exact tenant-verified device_id.
+        # Unattributed (device_id IS NULL) quarantine rows are never returned here.
+        quarantine_rows = conn.execute(
+            """
+            SELECT quarantine_id, event_id, rejection_reason, ingested_at
+            FROM public.telemetry_quarantine
+            WHERE device_id = %s
+              AND ingested_at >= %s
+              AND ingested_at < %s
+            ORDER BY ingested_at DESC, quarantine_id DESC
+            LIMIT %s
+            """,
+            (device_id, start_time, ref_time, MAX_DEVICE_QUARANTINE_ROWS),
+        ).fetchall()
+
+    (
+        dev_uuid,
+        device_code,
+        t_uuid,
+        s_uuid,
+        b_uuid,
+        building_name,
+        fl_uuid,
+        floor_name,
+        floor_number,
+        r_uuid,
+        room_name,
+        room_type,
+        device_type,
+        lifecycle_status,
+        connectivity_status,
+        last_event_ts,
+        last_seen_at,
+        latest_meas,
+    ) = dev_row
+
+    freshness, age_seconds = classify_freshness(
+        last_event_ts,
+        reference_time=ref_time,
+        freshness_threshold_seconds=float(freshness_threshold_seconds),
+    )
+
+    units = dict(MEASUREMENT_UNITS.get(device_type, {}))
+    if "air_quality" in units:
+        units["air_quality"] = queries.AIR_QUALITY_UNIT_LABEL
+
+    truncated = len(history_rows) > MAX_DEVICE_HISTORY_ROWS
+    bounded_desc = history_rows[:MAX_DEVICE_HISTORY_ROWS]
+    recent_readings = [
+        {
+            "event_id": str(ev_id),
+            "timestamp": ts.astimezone(UTC).isoformat(),
+            "ingested_at": ing.astimezone(UTC).isoformat(),
+            "sequence_number": seq,
+            "measurements": meas or {},
+        }
+        for ev_id, ts, ing, seq, meas in bounded_desc[:MAX_RECENT_READINGS]
+    ]
+
+    ordered_asc = list(reversed(bounded_desc))
+    primary_metric, primary_unit = PRIMARY_METRIC_BY_TYPE.get(device_type, ("power", ""))
+    raw_points: list[dict[str, Any]] = []
+    timestamps_asc: list[datetime] = []
+    numeric_series: list[float] = []
+
+    for _ev_id, ts, _ing, _seq, meas in ordered_asc:
+        utc_ts = ts.astimezone(UTC)
+        timestamps_asc.append(utc_ts)
+        m = meas or {}
+        raw_val = m.get(primary_metric)
+        if primary_metric == "occupancy" and isinstance(raw_val, bool):
+            val: float | None = 1.0 if raw_val else 0.0
+        elif _is_finite_number(raw_val):
+            val = round(float(raw_val), 3)
+            numeric_series.append(val)
+        else:
+            val = None
+        raw_points.append(
+            {
+                "timestamp": utc_ts.isoformat(),
+                "value": val,
+            }
+        )
+
+    trend_points = _downsample_points(raw_points, MAX_TREND_POINTS)
+    gaps = detect_downtime_gaps(timestamps_asc, expected_interval_seconds=10.0)
+    expected_events = round(max(1.0, (window_hours * 3600.0) / 10.0), 1)
+    coverage_ratio = (
+        round(min(1.0, len(timestamps_asc) / expected_events), 4)
+        if timestamps_asc
+        else 0.0
+    )
+
+    quarantine_items = [
+        {
+            "quarantine_id": str(qid),
+            "event_id": str(ev_id) if ev_id is not None else None,
+            "rejection_reason": reason,
+            "quarantined_at": q_at.astimezone(UTC).isoformat(),
+        }
+        for qid, ev_id, reason, q_at in quarantine_rows
+    ]
+
+    # ---- Separate Observed Facts, Rule-Based Anomalies, Unknown Conditions & Steps ----
+    observed_facts: list[str] = [
+        f"Provisioned as {device_type} (lifecycle: {lifecycle_status}) in {building_name} · {floor_name} · {room_name} ({room_type}).",
+        f"Event-time freshness classification: {freshness.value} against {int(freshness_threshold_seconds)}s SLA.",
+        f"Observed {len(timestamps_asc)} telemetry event(s) in the last {window_hours}h window (coverage ratio {(coverage_ratio * 100):.1f}%).",
+    ]
+    if last_event_ts is not None:
+        observed_facts.append(
+            f"Last persisted event timestamp: {last_event_ts.astimezone(UTC).isoformat()} (age {round(age_seconds or 0.0, 1)}s)."
+        )
+    else:
+        observed_facts.append("No telemetry event has ever been persisted for this device (last_event_timestamp is NULL).")
+
+    if quarantine_items:
+        observed_facts.append(
+            f"{len(quarantine_items)} device-attributed payload(s) were quarantined in the last {window_hours}h."
+        )
+
+    rule_based_anomalies: list[dict[str, str]] = []
+    unknown_conditions: list[str] = [HARDWARE_FAULT_UNKNOWN_NOTE]
+    recommended_steps: list[dict[str, str]] = []
+
+    if freshness is FreshnessStatus.NEVER_SEEN:
+        unknown_conditions.append(
+            "Current physical telemetry and device health are UNKNOWN — no reading has ever arrived (never_seen is NOT healthy)."
+        )
+        rule_based_anomalies.append(
+            {
+                "code": "never_seen_device",
+                "severity": "high",
+                "summary": "Provisioned device has never reported telemetry.",
+                "basis": "Deterministic freshness rule (DEC-DE-05) — non-AI",
+            }
+        )
+        recommended_steps.append(
+            {
+                "priority": "high",
+                "step": "Verify physical power, commissioning state, and MQTT/gateway device_id registration.",
+                "evidence": f"Device {device_code} is provisioned active in {room_name} with 0 persisted readings.",
+            }
+        )
+    elif freshness is FreshnessStatus.STALE:
+        unknown_conditions.append(
+            f"Current physical state since {last_event_ts.astimezone(UTC).isoformat()} is UNKNOWN — telemetry exceeded the {int(freshness_threshold_seconds)}s SLA."
+        )
+        rule_based_anomalies.append(
+            {
+                "code": "stale_telemetry",
+                "severity": "high",
+                "summary": f"Telemetry is stale ({round(age_seconds or 0.0, 1)}s since last event vs {int(freshness_threshold_seconds)}s SLA).",
+                "basis": "Deterministic freshness rule (DEC-DE-05) — non-AI",
+            }
+        )
+        recommended_steps.append(
+            {
+                "priority": "high",
+                "step": "Check local power, upstream gateway connectivity, and room-level sibling devices to isolate single-device vs zone drop.",
+                "evidence": f"Last event was {round(age_seconds or 0.0, 1)}s ago; {len(gaps)} downtime gap(s) in the last {window_hours}h.",
+            }
+        )
+    elif freshness is FreshnessStatus.CLOCK_ANOMALY:
+        unknown_conditions.append(
+            "True physical event timestamp is UNKNOWN — device event timestamp is ahead of server UTC time."
+        )
+        rule_based_anomalies.append(
+            {
+                "code": "clock_skew_future_timestamp",
+                "severity": "high",
+                "summary": f"Device timestamp is in the future (age {round(age_seconds or 0.0, 1)}s).",
+                "basis": "Deterministic clock-skew guard (DEC-DE-05) — non-AI",
+            }
+        )
+        recommended_steps.append(
+            {
+                "priority": "high",
+                "step": "Synchronize NTP/RTC clock on the device or edge gateway and verify timezone encoding (UTC).",
+                "evidence": f"Latest event timestamp {last_event_ts.astimezone(UTC).isoformat()} exceeds server reference time.",
+            }
+        )
+
+    if not latest_meas:
+        unknown_conditions.append(
+            "Latest measurement payload is empty/NULL — sensor readings cannot be confirmed."
+        )
+
+    if device_type == "environmental_sensor":
+        unknown_conditions.append(
+            "air_quality measurement unit is unknown (unratified) — do not interpret as calibrated CO2 ppm."
+        )
+        temp_val = (latest_meas or {}).get("temperature")
+        if room_type == "server_room" and _is_finite_number(temp_val) and float(temp_val) >= 22.0:
+            rule_based_anomalies.append(
+                {
+                    "code": "server_room_thermal_exceedance",
+                    "severity": "critical",
+                    "summary": f"Server room temperature is {round(float(temp_val), 1)}°C (threshold 22.0°C).",
+                    "basis": "Deterministic thermal threshold rule — non-AI",
+                }
+            )
+            recommended_steps.append(
+                {
+                    "priority": "critical",
+                    "step": "Inspect server-room cooling setpoint, airflow dampers, and CRAC/HVAC operation immediately.",
+                    "evidence": f"{device_code} in {room_name} measured {round(float(temp_val), 1)}°C.",
+                }
+            )
+
+    if len(gaps) > 0:
+        rule_based_anomalies.append(
+            {
+                "code": "downtime_gaps_detected",
+                "severity": "medium",
+                "summary": f"Detected {len(gaps)} telemetry gap(s) exceeding 30s (3× expected 10s cadence).",
+                "basis": "Deterministic gap detector (ANA-010) — non-AI",
+            }
+        )
+        if freshness is FreshnessStatus.FRESH:
+            recommended_steps.append(
+                {
+                    "priority": "medium",
+                    "step": "Review intermittent network or MQTT reconnect drops during the recorded gap windows.",
+                    "evidence": f"{len(gaps)} gap(s) recorded across {len(timestamps_asc)} events in {window_hours}h.",
+                }
+            )
+
+    if len(numeric_series) >= 6:
+        tail6 = numeric_series[-6:]
+        if max(tail6) - min(tail6) < 1e-6 and abs(tail6[0]) > 1e-6:
+            rule_based_anomalies.append(
+                {
+                    "code": "flatline_suspect",
+                    "severity": "medium",
+                    "summary": f"Last 6 consecutive {primary_metric} readings are identical ({tail6[0]} {primary_unit}).",
+                    "basis": "Deterministic flatline rule — non-AI (verify whether sensor is stuck or load is genuinely constant)",
+                }
+            )
+            recommended_steps.append(
+                {
+                    "priority": "medium",
+                    "step": "Verify sensor sampling/polling loop to confirm reading is not frozen at a cached value.",
+                    "evidence": f"6 consecutive {primary_metric} observations equal {tail6[0]} {primary_unit}.",
+                }
+            )
+
+    if quarantine_items:
+        top_reason = quarantine_items[0]["rejection_reason"]
+        rule_based_anomalies.append(
+            {
+                "code": "device_quarantine_rejections",
+                "severity": "medium",
+                "summary": f"{len(quarantine_items)} payload(s) from this device were quarantined (latest: {top_reason}).",
+                "basis": "Durable quarantine audit — non-AI",
+            }
+        )
+        recommended_steps.append(
+            {
+                "priority": "medium",
+                "step": "Inspect upstream publisher payload formatting and schema compliance for this device.",
+                "evidence": f"Latest quarantined rejection_reason='{top_reason}' at {quarantine_items[0]['quarantined_at']}.",
+            }
+        )
+
+    if not recommended_steps:
+        recommended_steps.append(
+            {
+                "priority": "info",
+                "step": "Device is reporting within freshness SLA with no rule-based anomalies; continue routine monitoring.",
+                "evidence": f"Freshness={freshness.value}, 0 downtime gaps, 0 device-attributed quarantine rejections.",
+            }
+        )
+
+    return {
+        "generated_at": ref_time.isoformat(),
+        "window_hours": window_hours,
+        "freshness_threshold_seconds": float(freshness_threshold_seconds),
+        "device": {
+            "device_id": str(dev_uuid),
+            "device_code": device_code,
+            "tenant_id": str(t_uuid),
+            "site_id": str(s_uuid),
+            "building_id": str(b_uuid),
+            "building_name": building_name,
+            "floor_id": str(fl_uuid),
+            "floor_name": floor_name,
+            "floor_number": floor_number,
+            "room_id": str(r_uuid),
+            "room_name": room_name,
+            "room_type": room_type,
+            "device_type": device_type,
+            "lifecycle_status": lifecycle_status,
+            "connectivity_status": connectivity_status or "unknown",
+            "freshness_status": freshness.value,
+            "age_seconds": queries._round_opt(age_seconds, 1),
+            "last_event_timestamp": queries._iso_opt(last_event_ts),
+            "last_newer_event_ingested_at": queries._iso_opt(last_seen_at),
+            "latest_measurements": latest_meas,
+            "units": units,
+        },
+        "observed_facts": observed_facts,
+        "rule_based_anomalies": rule_based_anomalies,
+        "unknown_conditions": unknown_conditions,
+        "recommended_steps": recommended_steps,
+        "history_trend": {
+            "primary_metric": primary_metric,
+            "primary_unit": primary_unit,
+            "total_points_in_window": len(timestamps_asc),
+            "truncated": truncated,
+            "points": trend_points,
+        },
+        "downtime_gaps": {
+            "observed_events": len(timestamps_asc),
+            "expected_events": expected_events,
+            "coverage_ratio": coverage_ratio,
+            "gap_count": len(gaps),
+            "gaps": gaps[-20:],
+        },
+        "recent_readings": recent_readings,
+        "quarantine_evidence": {
+            "total_in_window": len(quarantine_items),
+            "unattributed_quarantine_excluded": True,
+            "note": (
+                "Shows only quarantine rows explicitly attributed to this tenant-verified device_id. "
+                "Unattributed payloads (device_id IS NULL) are excluded to preserve tenant isolation."
+            ),
+            "items": quarantine_items,
+        },
+        "provenance": queries.DEMO_PROVENANCE,
+    }

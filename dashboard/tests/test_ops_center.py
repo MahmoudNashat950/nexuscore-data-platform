@@ -1,0 +1,167 @@
+"""Unit tests for Phase 1 Engineering Operations Center (Feature 1: Device Troubleshooting)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+
+from dashboard import ops_center
+
+
+TENANT_ID = uuid4()
+SITE_ID = uuid4()
+BLDG_ID = uuid4()
+FLOOR_ID = uuid4()
+ROOM_ID = uuid4()
+DEV_ID = uuid4()
+REF_TIME = datetime(2026, 5, 6, 12, 0, 0, tzinfo=UTC)
+
+
+def _mock_conn(dev_row, history_rows, quarantine_rows):
+    conn = Mock()
+    tx = Mock()
+    tx.__enter__ = Mock(return_value=tx)
+    tx.__exit__ = Mock(return_value=False)
+    conn.transaction.return_value = tx
+
+    c_ro = Mock()
+    c_to = Mock()
+    c_dev = Mock(fetchone=Mock(return_value=dev_row))
+    c_hist = Mock(fetchall=Mock(return_value=history_rows))
+    c_quar = Mock(fetchall=Mock(return_value=quarantine_rows))
+    conn.execute.side_effect = [c_ro, c_to, c_dev, c_hist, c_quar]
+    return conn
+
+
+def _dev_row(
+    *,
+    device_type: str = "environmental_sensor",
+    room_type: str = "office",
+    last_event_ts: datetime | None = REF_TIME - timedelta(seconds=5),
+    latest_meas: dict | None = None,
+    connectivity: str | None = "online",
+):
+    return (
+        DEV_ID,
+        "TEMP-001",
+        TENANT_ID,
+        SITE_ID,
+        BLDG_ID,
+        "Building A",
+        FLOOR_ID,
+        "Floor 1",
+        1,
+        ROOM_ID,
+        "A101 Office",
+        room_type,
+        device_type,
+        "active",
+        connectivity,
+        last_event_ts,
+        last_event_ts,
+        latest_meas,
+    )
+
+
+def test_device_troubleshooting_fresh_normal_device() -> None:
+    hist = [
+        (uuid4(), REF_TIME - timedelta(seconds=5), REF_TIME - timedelta(seconds=4), 3, {"temperature": 21.8}),
+        (uuid4(), REF_TIME - timedelta(seconds=15), REF_TIME - timedelta(seconds=14), 2, {"temperature": 21.7}),
+        (uuid4(), REF_TIME - timedelta(seconds=25), REF_TIME - timedelta(seconds=24), 1, {"temperature": 21.6}),
+    ]
+    conn = _mock_conn(
+        _dev_row(latest_meas={"temperature": 21.8, "humidity": 45.0, "air_quality": 420}),
+        hist,
+        [],
+    )
+    res = ops_center.fetch_device_troubleshooting(
+        conn, tenant_id=TENANT_ID, device_id=DEV_ID, hours=24, reference_time=REF_TIME
+    )
+
+    executed_sql = [c.args[0] for c in conn.execute.call_args_list]
+    assert executed_sql[0] == "SET TRANSACTION READ ONLY"
+    assert "statement_timeout" in executed_sql[1]
+    assert "WHERE device_id = %s" in executed_sql[4]
+    assert res["device"]["freshness_status"] == "fresh"
+    assert res["device"]["units"]["air_quality"] == "unknown (unratified)"
+    assert res["rule_based_anomalies"] == []
+    assert res["history_trend"]["total_points_in_window"] == 3
+    assert res["downtime_gaps"]["gap_count"] == 0
+    assert res["quarantine_evidence"]["unattributed_quarantine_excluded"] is True
+    assert any("predictive failure is not claimed" in u.lower() for u in res["unknown_conditions"])
+    assert res["provenance"]["simulated"] is True
+
+
+def test_device_troubleshooting_stale_with_gaps_and_quarantine() -> None:
+    stale_ts = REF_TIME - timedelta(seconds=180)
+    hist = [
+        (uuid4(), stale_ts, stale_ts + timedelta(seconds=1), 2, {"power": 1200.0}),
+        (uuid4(), stale_ts - timedelta(seconds=120), stale_ts - timedelta(seconds=119), 1, {"power": 1150.0}),
+    ]
+    quar = [(uuid4(), uuid4(), "schema_validation_failed", REF_TIME - timedelta(minutes=10))]
+    conn = _mock_conn(
+        _dev_row(
+            device_type="energy_meter",
+            last_event_ts=stale_ts,
+            latest_meas={"power": 1200.0, "energy": 5.2},
+        ),
+        hist,
+        quar,
+    )
+    res = ops_center.fetch_device_troubleshooting(
+        conn, tenant_id=TENANT_ID, device_id=DEV_ID, hours=24, reference_time=REF_TIME
+    )
+
+    assert res["device"]["freshness_status"] == "stale"
+    codes = {a["code"] for a in res["rule_based_anomalies"]}
+    assert {"stale_telemetry", "downtime_gaps_detected", "device_quarantine_rejections"} <= codes
+    assert res["downtime_gaps"]["gap_count"] == 1
+    assert res["quarantine_evidence"]["total_in_window"] == 1
+    assert any("unknown" in u.lower() and "exceeded" in u.lower() for u in res["unknown_conditions"])
+
+
+def test_device_troubleshooting_never_seen_marks_missing_data_unknown() -> None:
+    conn = _mock_conn(
+        _dev_row(last_event_ts=None, latest_meas=None, connectivity=None),
+        [],
+        [],
+    )
+    res = ops_center.fetch_device_troubleshooting(
+        conn, tenant_id=TENANT_ID, device_id=DEV_ID, hours=24, reference_time=REF_TIME
+    )
+
+    assert res["device"]["freshness_status"] == "never_seen"
+    assert res["device"]["connectivity_status"] == "unknown"
+    assert res["history_trend"]["total_points_in_window"] == 0
+    assert res["downtime_gaps"]["coverage_ratio"] == 0.0
+    assert any(a["code"] == "never_seen_device" for a in res["rule_based_anomalies"])
+    assert any("never_seen is not healthy" in u.lower() for u in res["unknown_conditions"])
+    assert any("empty/null" in u.lower() for u in res["unknown_conditions"])
+
+
+def test_device_troubleshooting_clock_anomaly_flags_future_timestamp() -> None:
+    future_ts = REF_TIME + timedelta(seconds=95)
+    conn = _mock_conn(
+        _dev_row(last_event_ts=future_ts, latest_meas={"temperature": 22.0}),
+        [(uuid4(), future_ts, REF_TIME, 1, {"temperature": 22.0})],
+        [],
+    )
+    res = ops_center.fetch_device_troubleshooting(
+        conn, tenant_id=TENANT_ID, device_id=DEV_ID, hours=24, reference_time=REF_TIME
+    )
+
+    assert res["device"]["freshness_status"] == "clock_anomaly"
+    assert any(a["code"] == "clock_skew_future_timestamp" for a in res["rule_based_anomalies"])
+    assert any("ahead of server utc time" in u.lower() for u in res["unknown_conditions"])
+    assert any("ntp" in s["step"].lower() for s in res["recommended_steps"])
+
+
+def test_device_troubleshooting_missing_device_raises_lookup_error() -> None:
+    conn = _mock_conn(None, [], [])
+    with pytest.raises(LookupError, match="not found in tenant scope"):
+        ops_center.fetch_device_troubleshooting(
+            conn, tenant_id=TENANT_ID, device_id=DEV_ID, hours=24, reference_time=REF_TIME
+        )

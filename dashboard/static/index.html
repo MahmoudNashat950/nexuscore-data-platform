@@ -186,6 +186,24 @@
     </div>
   </div>
 
+  <!-- Slide-Over Device Troubleshooting Drawer (Feature 1) -->
+  <div class="drawer-backdrop hidden" id="deviceDrawerBackdrop"></div>
+  <aside class="device-drawer hidden" id="deviceDrawer" aria-label="Device Troubleshooting Drawer" role="dialog" aria-modal="true">
+    <div class="drawer-header">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 id="drawerTitle">Device Troubleshooting</h2>
+          <span id="drawerFreshnessBadge"></span>
+        </div>
+        <p class="panel-sub" id="drawerSubtitle">Select any device to inspect telemetry evidence</p>
+      </div>
+      <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="Close troubleshooting drawer">✕</button>
+    </div>
+    <div class="drawer-body" id="deviceDrawerBody">
+      <div class="empty-state">Select a device to load 24h troubleshooting evidence…</div>
+    </div>
+  </aside>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

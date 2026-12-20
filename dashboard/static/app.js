@@ -57,6 +57,10 @@
     selectedQuestionId: "exec-readiness-posture",
     aiPreview: null,
     aiLoading: false,
+    drawerDeviceId: null,
+    drawerData: null,
+    drawerLoading: false,
+    drawerError: "",
     data: {
       overview: null,
       impact: null,
@@ -710,14 +714,15 @@
           .map(([k, v]) => `${k}: ${typeof v === "number" ? Number(v).toFixed(1) : v}`)
           .join(" · ");
         return `
-          <tr>
+          <tr class="clickable-row" data-inspect-device="${esc(d.device_id)}">
             <td><strong>${esc(d.device_code)}</strong></td>
             <td>${esc(d.building_name)} · ${esc(d.room_name)}</td>
             <td><span class="badge badge-slate">${esc(d.device_type)}</span></td>
             <td>${freshnessBadge(d.freshness_status)}</td>
             <td class="num">${esc(fmtAge(d.age_seconds))}</td>
-            <td class="muted">${esc(summary || "No telemetry")}</td>
+            <td class="muted">${esc(summary || "Unknown (no telemetry)")}</td>
             <td class="num muted">${esc(fmtTimeShort(d.last_event_timestamp))}</td>
+            <td><button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-inspect-device="${esc(d.device_id)}">Troubleshoot</button></td>
           </tr>
         `;
       })
@@ -783,10 +788,10 @@
         <div class="table-wrap">
           <table class="data-table">
             <thead>
-              <tr><th>Device</th><th>Location</th><th>Type</th><th>Freshness</th><th>Age</th><th>Latest Measurements</th><th>Event Time</th></tr>
+              <tr><th>Device</th><th>Location</th><th>Type</th><th>Freshness</th><th>Age</th><th>Latest Measurements</th><th>Event Time</th><th>Inspect</th></tr>
             </thead>
             <tbody>
-              ${devRows || `<tr><td colspan="7" class="empty-state">No devices match the current filter.</td></tr>`}
+              ${devRows || `<tr><td colspan="8" class="empty-state">No devices match the current filter.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -845,11 +850,12 @@
           .map(([k, v]) => `${k}=${typeof v === "number" ? Number(v).toFixed(1) : v}`)
           .join(", ");
         return `
-          <tr>
+          <tr class="clickable-row" data-inspect-device="${esc(d.device_id)}">
             <td><strong>${esc(d.device_code)}</strong></td>
             <td>${esc(d.device_type)}</td>
             <td>${freshnessBadge(d.freshness_status)}</td>
-            <td class="muted">${esc(measStr || "—")}</td>
+            <td class="muted">${esc(measStr || "Unknown (no telemetry)")}</td>
+            <td><button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" data-inspect-device="${esc(d.device_id)}">Inspect</button></td>
           </tr>
         `;
       })
@@ -894,8 +900,8 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
-                <thead><tr><th>Device</th><th>Type</th><th>Freshness</th><th>Measurements</th></tr></thead>
-                <tbody>${selectedDevsHtml || `<tr><td colspan="4" class="empty-state">No devices assigned.</td></tr>`}</tbody>
+                <thead><tr><th>Device</th><th>Type</th><th>Freshness</th><th>Measurements</th><th>Inspect</th></tr></thead>
+                <tbody>${selectedDevsHtml || `<tr><td colspan="5" class="empty-state">No devices assigned.</td></tr>`}</tbody>
               </table>
             </div>
           `
@@ -1511,6 +1517,254 @@
     }
   }
 
+  function closeDeviceDrawer() {
+    state.drawerDeviceId = null;
+    document.getElementById("deviceDrawer").classList.add("hidden");
+    document.getElementById("deviceDrawerBackdrop").classList.add("hidden");
+  }
+
+  function renderDeviceDrawer() {
+    const drawer = document.getElementById("deviceDrawer");
+    const backdrop = document.getElementById("deviceDrawerBackdrop");
+    const body = document.getElementById("deviceDrawerBody");
+    const titleEl = document.getElementById("drawerTitle");
+    const subEl = document.getElementById("drawerSubtitle");
+    const badgeEl = document.getElementById("drawerFreshnessBadge");
+
+    if (!state.drawerDeviceId) {
+      drawer.classList.add("hidden");
+      backdrop.classList.add("hidden");
+      return;
+    }
+
+    drawer.classList.remove("hidden");
+    backdrop.classList.remove("hidden");
+
+    if (state.drawerLoading) {
+      titleEl.textContent = "Loading Device Evidence…";
+      subEl.textContent = "Querying read-only 24h telemetry, gaps, and device-attributed quarantine";
+      badgeEl.innerHTML = "";
+      body.innerHTML = `<div class="empty-state">Loading bounded 24-hour troubleshooting bundle…</div>`;
+      return;
+    }
+
+    if (state.drawerError || !state.drawerData) {
+      titleEl.textContent = "Device Troubleshooting Unavailable";
+      subEl.textContent = "Unable to load device detail";
+      badgeEl.innerHTML = `<span class="badge badge-rose">Error</span>`;
+      body.innerHTML = `<div class="callout warn">${esc(state.drawerError || "No data returned")}</div>`;
+      return;
+    }
+
+    const d = state.drawerData;
+    const dev = d.device;
+    titleEl.textContent = `${dev.device_code} (${dev.device_type})`;
+    subEl.textContent = `${dev.building_name} · ${dev.floor_name} · ${dev.room_name} (${dev.room_type}) · ID ${dev.device_id}`;
+    badgeEl.innerHTML = freshnessBadge(dev.freshness_status);
+
+    const trend = d.history_trend;
+    const chartHtml =
+      trend.points && trend.points.length >= 2
+        ? renderSvgLineChart(
+            trend.points,
+            [
+              {
+                key: "value",
+                label: `${trend.primary_metric} (${trend.primary_unit || "raw"})`,
+                color: "#38bdf8",
+              },
+            ],
+            `24h ${trend.primary_metric} (${trend.primary_unit || "raw"})`
+          )
+        : `<div class="callout warn"><strong>No 24h Trend Available (UNKNOWN):</strong> Fewer than 2 readings exist for this device in the last ${d.window_hours}h. Missing telemetry is unknown, not healthy.</div>`;
+
+    const anomHtml = (d.rule_based_anomalies || []).length
+      ? `<ul>${d.rule_based_anomalies
+          .map(
+            (a) =>
+              `<li>${sevBadge(a.severity)} <strong>${esc(a.summary)}</strong> <span class="muted">(${esc(a.basis)})</span></li>`
+          )
+          .join("")}</ul>`
+      : `<div class="muted" style="margin-top:6px;">No rule-based anomalies detected in the last ${d.window_hours}h.</div>`;
+
+    const stepsHtml = (d.recommended_steps || [])
+      .map(
+        (s) => `
+        <div class="contract-item">
+          <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;">
+            <strong>${esc(s.step)}</strong>
+            ${sevBadge(s.priority)}
+          </div>
+          <div class="muted" style="font-size:12px;">Evidence: ${esc(s.evidence)}</div>
+        </div>
+      `
+      )
+      .join("");
+
+    const gapRows = (d.downtime_gaps.gaps || [])
+      .map(
+        (g) => `
+        <tr>
+          <td class="num">${esc(fmtTimeShort(g.gap_start))}</td>
+          <td class="num">${esc(fmtTimeShort(g.gap_end))}</td>
+          <td class="num text-amber">${fmtNum(g.duration_seconds, "s", 1)}</td>
+        </tr>
+      `
+      )
+      .join("");
+
+    const recentRows = (d.recent_readings || [])
+      .map((r) => {
+        const mStr = Object.entries(r.measurements || {})
+          .map(([k, v]) => `${k}=${typeof v === "number" ? Number(v).toFixed(2) : v}`)
+          .join(", ");
+        return `
+          <tr>
+            <td class="num">${esc(fmtTimeShort(r.timestamp))}</td>
+            <td class="num muted">${r.sequence_number}</td>
+            <td class="muted">${esc(mStr || "—")}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const qItems = d.quarantine_evidence.items || [];
+    const qRows = qItems
+      .map(
+        (q) => `
+        <tr>
+          <td class="num">${esc(fmtTimeShort(q.quarantined_at))}</td>
+          <td><span class="badge badge-amber">${esc(q.rejection_reason)}</span></td>
+          <td class="contract-code">${esc(q.event_id || "NULL")}</td>
+        </tr>
+      `
+      )
+      .join("");
+
+    body.innerHTML = `
+      <div class="evidence-grid" style="margin:0;">
+        <div class="evidence-tile">
+          <div class="evidence-label">Freshness / Age</div>
+          <div class="evidence-value num">${esc(dev.freshness_status)} · ${esc(fmtAge(dev.age_seconds))}</div>
+        </div>
+        <div class="evidence-tile">
+          <div class="evidence-label">Lifecycle / State</div>
+          <div class="evidence-value">${esc(dev.lifecycle_status)} · ${esc(dev.connectivity_status)}</div>
+        </div>
+        <div class="evidence-tile">
+          <div class="evidence-label">24h Coverage</div>
+          <div class="evidence-value num">${(Number(d.downtime_gaps.coverage_ratio || 0) * 100).toFixed(1)}% (${d.downtime_gaps.observed_events} ev)</div>
+        </div>
+        <div class="evidence-tile">
+          <div class="evidence-label">Downtime Gaps (&gt;30s)</div>
+          <div class="evidence-value num ${d.downtime_gaps.gap_count > 0 ? "text-amber" : "text-emerald"}">${d.downtime_gaps.gap_count}</div>
+        </div>
+      </div>
+
+      <div class="triage-grid">
+        <div class="triage-card">
+          <div class="decision-box-label">Observed Facts (Verified SQL)</div>
+          <ul>${(d.observed_facts || []).map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+        </div>
+        <div class="triage-card anomaly-card">
+          <div class="decision-box-label">Rule-Based Anomalies (Non-AI)</div>
+          ${anomHtml}
+        </div>
+        <div class="triage-card unknown-card">
+          <div class="decision-box-label">Unknown Conditions (Not Healthy)</div>
+          <ul>${(d.unknown_conditions || []).map((u) => `<li>${esc(u)}</li>`).join("")}</ul>
+        </div>
+      </div>
+
+      <div class="card" style="padding:14px;">
+        <div class="panel-header" style="margin-bottom:8px;">
+          <div>
+            <h2 style="font-size:14px;">Bounded 24-Hour Telemetry Trend</h2>
+            <p class="panel-sub">${trend.total_points_in_window} point(s) in window${trend.truncated ? " (capped at 2000 latest rows)" : ""}</p>
+          </div>
+        </div>
+        <div class="chart-wrap">${chartHtml}</div>
+      </div>
+
+      <div class="card" style="padding:14px;">
+        <div class="panel-header" style="margin-bottom:8px;">
+          <div>
+            <h2 style="font-size:14px;">Recommended Troubleshooting Steps</h2>
+            <p class="panel-sub">Evidence-backed field actions (no predictive failure claims)</p>
+          </div>
+        </div>
+        ${stepsHtml}
+      </div>
+
+      <div class="card" style="padding:14px;">
+        <div class="panel-header" style="margin-bottom:8px;">
+          <div>
+            <h2 style="font-size:14px;">Recent Telemetry Readings (${(d.recent_readings || []).length})</h2>
+            <p class="panel-sub">Latest persisted readings from public.telemetry</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Event Time (UTC)</th><th>Seq</th><th>Measurements</th></tr></thead>
+            <tbody>${recentRows || `<tr><td colspan="3" class="empty-state">No readings recorded in the last ${d.window_hours}h (UNKNOWN).</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="padding:14px;">
+        <div class="panel-header" style="margin-bottom:8px;">
+          <div>
+            <h2 style="font-size:14px;">Downtime &amp; Telemetry Gaps (${d.downtime_gaps.gap_count})</h2>
+            <p class="panel-sub">Consecutive intervals &gt; 30s</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Gap Start (UTC)</th><th>Gap End (UTC)</th><th>Duration</th></tr></thead>
+            <tbody>${gapRows || `<tr><td colspan="3" class="empty-state">No downtime gaps detected across recorded readings.</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="padding:14px;">
+        <div class="panel-header" style="margin-bottom:8px;">
+          <div>
+            <h2 style="font-size:14px;">Device-Attributed Quarantine Evidence (${d.quarantine_evidence.total_in_window})</h2>
+            <p class="panel-sub">${esc(d.quarantine_evidence.note)}</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Quarantined (UTC)</th><th>Rejection Reason</th><th>Event ID</th></tr></thead>
+            <tbody>${qRows || `<tr><td colspan="3" class="empty-state">No device-attributed quarantine rejections in window.</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  async function openDeviceDrawer(deviceId) {
+    if (!deviceId) return;
+    state.drawerDeviceId = deviceId;
+    state.drawerLoading = true;
+    state.drawerError = "";
+    renderDeviceDrawer();
+    try {
+      const qs = new URLSearchParams({
+        device_id: deviceId,
+        hours: "24",
+        freshness_threshold: String(state.threshold),
+      });
+      state.drawerData = await fetchJson(`/api/demo/device-detail?${qs.toString()}`);
+    } catch (err) {
+      state.drawerError = err.message;
+      state.drawerData = null;
+    } finally {
+      state.drawerLoading = false;
+      renderDeviceDrawer();
+    }
+  }
+
   function wireEvents() {
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => setActiveView(btn.dataset.view));
@@ -1522,6 +1776,13 @@
     });
     document.getElementById("closeNavBtn").addEventListener("click", closeMobileNav);
     document.getElementById("sidebarBackdrop").addEventListener("click", closeMobileNav);
+    document.getElementById("closeDrawerBtn").addEventListener("click", closeDeviceDrawer);
+    document.getElementById("deviceDrawerBackdrop").addEventListener("click", closeDeviceDrawer);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.drawerDeviceId) {
+        closeDeviceDrawer();
+      }
+    });
 
     document.getElementById("buildingFilter").addEventListener("change", (e) => {
       state.buildingId = e.target.value;
@@ -1557,6 +1818,11 @@
     // Delegated click & input handlers inside view container
     const container = document.getElementById("viewContainer");
     container.addEventListener("click", (e) => {
+      const inspectEl = e.target.closest("[data-inspect-device]");
+      if (inspectEl) {
+        openDeviceDrawer(inspectEl.dataset.inspectDevice);
+        return;
+      }
       const gotoBtn = e.target.closest("[data-goto]");
       if (gotoBtn) {
         setActiveView(gotoBtn.dataset.goto);
