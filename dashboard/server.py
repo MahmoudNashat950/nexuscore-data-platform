@@ -22,7 +22,7 @@ from uuid import UUID
 from psycopg_pool import ConnectionPool
 
 from analytics.readings import DEFAULT_FRESHNESS_SECONDS, MEASUREMENT_UNITS
-from dashboard import demo_feeder, queries
+from dashboard import ai_readiness, bi_intelligence, demo_feeder, queries
 from nexuscore_ingestion.config import settings
 from nexuscore_ingestion.database import _configure_connection
 from nexuscore_ingestion.provision import TENANT_ID
@@ -296,6 +296,49 @@ def make_handler(
                     with db_pool.connection() as conn:
                         payload = queries.fetch_advanced_analytics(
                             conn,
+                            tenant_id=tenant_id,
+                            building_id=building_id,
+                            hours=hours,
+                            freshness_threshold_seconds=threshold,
+                        )
+                    self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
+                if path == "/api/demo/business-impact":
+                    building_id = _parse_optional_uuid(params, "building_id")
+                    hours = _parse_int_param(params, "hours", 2, 1, 24)
+                    threshold = _parse_positive_float_param(
+                        params, "freshness_threshold", DEFAULT_FRESHNESS_SECONDS
+                    )
+                    with db_pool.connection() as conn:
+                        payload = bi_intelligence.fetch_business_impact(
+                            conn,
+                            tenant_id=tenant_id,
+                            building_id=building_id,
+                            hours=hours,
+                            freshness_threshold_seconds=threshold,
+                        )
+                    self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
+                if path == "/api/demo/ai-catalog":
+                    payload = ai_readiness.get_ai_readiness_catalog()
+                    self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
+                if path == "/api/demo/ai-preview":
+                    raw_qid = params.get("question_id", [None])[0]
+                    if not raw_qid or not raw_qid.strip():
+                        raise BadRequestError("'question_id' is required")
+                    building_id = _parse_optional_uuid(params, "building_id")
+                    hours = _parse_int_param(params, "hours", 2, 1, 24)
+                    threshold = _parse_positive_float_param(
+                        params, "freshness_threshold", DEFAULT_FRESHNESS_SECONDS
+                    )
+                    with db_pool.connection() as conn:
+                        payload = ai_readiness.execute_catalog_preview(
+                            conn,
+                            question_id=raw_qid.strip(),
                             tenant_id=tenant_id,
                             building_id=building_id,
                             hours=hours,

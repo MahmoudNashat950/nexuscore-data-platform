@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from dashboard import queries, server
+from dashboard import ai_readiness, bi_intelligence, queries, server
 
 
 def _mock_pool():
@@ -59,6 +59,8 @@ def test_api_endpoints_return_json_and_validate_params():
         patch.object(queries, "fetch_devices", return_value=sample),
         patch.object(queries, "fetch_quarantine_summary", return_value=sample),
         patch.object(queries, "fetch_advanced_analytics", return_value=sample),
+        patch.object(bi_intelligence, "fetch_business_impact", return_value=sample),
+        patch.object(ai_readiness, "execute_catalog_preview", return_value=sample),
         _running_server() as base,
     ):
         for ep in (
@@ -68,6 +70,9 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/devices?freshness=fresh&search=TEMP",
             "/api/demo/quarantine?hours=24&limit=10",
             "/api/demo/analytics?hours=2&freshness_threshold=30",
+            "/api/demo/business-impact?hours=2&freshness_threshold=30",
+            "/api/demo/ai-catalog",
+            "/api/demo/ai-preview?question_id=exec-readiness-posture&hours=2",
         ):
             with urllib.request.urlopen(f"{base}{ep}", timeout=5) as res:
                 assert res.status == 200
@@ -84,6 +89,8 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/analytics?hours=0",
             "/api/demo/analytics?hours=48",
             "/api/demo/analytics?building_id=bad-uuid",
+            "/api/demo/business-impact?hours=0",
+            "/api/demo/ai-preview",
         ):
             with pytest.raises(urllib.error.HTTPError) as exc:
                 urllib.request.urlopen(f"{base}{bad}", timeout=5)
