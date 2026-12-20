@@ -19,6 +19,10 @@
       title: "Asset Health",
       subtitle: "Device availability, freshness SLA triage, downtime gaps, and searchable live fleet telemetry",
     },
+    commissioning: {
+      title: "Commissioning Readiness",
+      subtitle: "Provisioned vs reporting devices by building, floor, and room (simulated POC inventory)",
+    },
     operations: {
       title: "Building Operations",
       subtitle: "Building-by-building and room-level operational matrix with live room inspection",
@@ -51,6 +55,7 @@
     overviewTrendMetric: "power",
     assetFreshness: "",
     assetSearch: "",
+    commissioningFilter: "all",
     impactCategory: "",
     selectedRoomId: "",
     aiCategory: "",
@@ -67,6 +72,7 @@
       trends: null,
       devices: null,
       quarantine: null,
+      commissioning: null,
       aiCatalog: null,
     },
   };
@@ -799,6 +805,159 @@
     `;
   }
 
+  /* ---- 4b. COMMISSIONING READINESS (Phase 1 Feature 2) ---- */
+  function renderCommissioning() {
+    const el = document.getElementById("view-commissioning");
+    const c = state.data.commissioning;
+    if (!c) {
+      el.innerHTML = `<div class="card empty-state">Loading commissioning readiness…</div>`;
+      return;
+    }
+
+    const s = c.summary;
+    const bBars = (c.buildings || [])
+      .map(
+        (b) => `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <span><strong>${esc(b.building_name)}</strong> <span class="muted">(${b.fresh}/${b.provisioned} live · ${b.stale} stale · ${b.never_seen} never seen)</span></span>
+            <strong class="num">${b.live_reporting_pct}%</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill ${b.live_reporting_pct === 100 ? "emerald" : b.live_reporting_pct >= 85 ? "amber" : "rose"}" style="width:${b.live_reporting_pct}%"></div>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    const floorRows = (c.floors || [])
+      .map(
+        (fl) => `
+        <tr>
+          <td><strong>${esc(fl.building_name)}</strong> · ${esc(fl.floor_name)}</td>
+          <td class="num">${fl.provisioned}</td>
+          <td class="num text-emerald">${fl.fresh}</td>
+          <td class="num text-amber">${fl.stale}</td>
+          <td class="num text-rose">${fl.never_seen}</td>
+          <td class="num"><strong>${fl.live_reporting_pct}%</strong></td>
+          <td><span class="badge ${fl.status === "complete" ? "badge-emerald" : fl.status === "attention" ? "badge-rose" : "badge-amber"}">${esc(fl.status.toUpperCase())}</span></td>
+        </tr>
+      `
+      )
+      .join("");
+
+    const filteredRooms = (c.rooms || []).filter((rm) => {
+      if (state.commissioningFilter === "incomplete") return rm.status !== "complete";
+      if (state.commissioningFilter === "complete") return rm.status === "complete";
+      return true;
+    });
+
+    const roomRows = filteredRooms
+      .map((rm) => {
+        const attnHtml = (rm.attention_devices || [])
+          .map(
+            (d) =>
+              `<button type="button" class="pill" style="padding:2px 8px;font-size:11px;" data-inspect-device="${esc(d.device_id)}">${esc(d.device_code)} (${esc(d.freshness_status)})</button>`
+          )
+          .join(" ");
+        return `
+          <tr>
+            <td><strong>${esc(rm.room_name)}</strong> <span class="muted">(${esc(rm.room_type)})</span></td>
+            <td class="muted">${esc(rm.building_name)} · ${esc(rm.floor_name)}</td>
+            <td class="num">${rm.fresh} / ${rm.provisioned}</td>
+            <td class="num"><strong>${rm.live_reporting_pct}%</strong></td>
+            <td><span class="badge ${rm.status === "complete" ? "badge-emerald" : rm.status === "attention" ? "badge-rose" : "badge-amber"}">${esc(rm.status.toUpperCase())}</span></td>
+            <td>${attnHtml || `<span class="muted">All reporting</span>`}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    el.innerHTML = `
+      <div class="callout warn">
+        <strong>Inventory Provenance:</strong> ${esc(c.inventory_disclaimer)}
+      </div>
+
+      <div class="grid-kpi">
+        <article class="card kpi-card">
+          <div class="kpi-label">Provisioned Devices (POC)</div>
+          <div class="kpi-value text-cyan">${s.provisioned}</div>
+          <div class="kpi-sub">${s.ever_reported} ever reported (${s.commissioning_seen_pct}%)</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">Live Reporting Within SLA</div>
+          <div class="kpi-value text-emerald">${s.fresh} / ${s.provisioned}</div>
+          <div class="kpi-sub">${s.live_reporting_pct}% fresh within ${state.threshold}s</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">Uncommissioned / Silent</div>
+          <div class="kpi-value ${s.never_seen + s.stale > 0 ? "text-rose" : "text-emerald"}">${s.never_seen + s.stale}</div>
+          <div class="kpi-sub">${s.never_seen} never seen · ${s.stale} stale · ${s.clock_anomaly} clock skew</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">Ready Rooms</div>
+          <div class="kpi-value text-violet">${s.ready_rooms} / ${s.total_rooms}</div>
+          <div class="kpi-sub">${s.incomplete_rooms} room(s) still require field verification</div>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="panel-header">
+            <div>
+              <h2>Readiness by Building</h2>
+              <p class="panel-sub">Provisioned vs live reporting devices</p>
+            </div>
+          </div>
+          <div class="component-bars">${bBars}</div>
+        </article>
+
+        <article class="card">
+          <div class="panel-header">
+            <div>
+              <h2>Readiness by Floor (${(c.floors || []).length} Floors)</h2>
+              <p class="panel-sub">Floor-level commissioning progress</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Floor</th><th>Prov</th><th>Fresh</th><th>Stale</th><th>Never</th><th>Live %</th><th>Status</th></tr></thead>
+              <tbody>${floorRows}</tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="panel-header">
+          <div>
+            <h2>Room Commissioning Checklist (${filteredRooms.length} Rooms)</h2>
+            <p class="panel-sub">Click any silent or stale device chip to open the Device Troubleshooting Drawer</p>
+          </div>
+        </div>
+        <div class="pill-row">
+          ${[
+            ["all", `All Rooms (${(c.rooms || []).length})`],
+            ["incomplete", `Incomplete Only (${s.incomplete_rooms})`],
+            ["complete", `Complete (${s.ready_rooms})`],
+          ]
+            .map(
+              ([val, lbl]) =>
+                `<button type="button" class="pill ${state.commissioningFilter === val ? "active" : ""}" data-comm-filter="${esc(val)}">${esc(lbl)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Room</th><th>Building · Floor</th><th>Live / Prov</th><th>Live %</th><th>Status</th><th>Devices Needing Attention</th></tr></thead>
+            <tbody>${roomRows || `<tr><td colspan="6" class="empty-state">No rooms match this filter.</td></tr>`}</tbody>
+          </table>
+        </div>
+      </article>
+    `;
+  }
+
   /* ---- 5. BUILDING OPERATIONS ---- */
   function renderOperations() {
     const el = document.getElementById("view-operations");
@@ -1384,6 +1543,7 @@
       impact: renderImpact,
       energy: renderEnergy,
       assets: renderAssets,
+      commissioning: renderCommissioning,
       operations: renderOperations,
       environment: renderEnvironment,
       occupancy: renderOccupancy,
@@ -1465,6 +1625,7 @@
         fetchJson(`/api/demo/trends?${common.toString()}&bucket_minutes=5`),
         fetchJson(`/api/demo/devices?${devQs.toString()}`),
         fetchJson(`/api/demo/quarantine?hours=24&limit=25`),
+        fetchJson(`/api/demo/commissioning?${devQs.toString()}`),
       ];
       if (!state.data.aiCatalog) {
         requests.push(fetchJson("/api/demo/ai-catalog"));
@@ -1476,8 +1637,9 @@
       state.data.trends = results[2];
       state.data.devices = results[3];
       state.data.quarantine = results[4];
-      if (results[5]) {
-        state.data.aiCatalog = results[5];
+      state.data.commissioning = results[5];
+      if (results[6]) {
+        state.data.aiCatalog = results[6];
       }
 
       syncBuildingOptions(state.data.overview);
@@ -1844,6 +2006,12 @@
       if (freshBtn) {
         state.assetFreshness = freshBtn.dataset.assetFresh;
         renderAssets();
+        return;
+      }
+      const commBtn = e.target.closest("[data-comm-filter]");
+      if (commBtn) {
+        state.commissioningFilter = commBtn.dataset.commFilter;
+        renderCommissioning();
         return;
       }
       const roomBtn = e.target.closest("[data-room-id]");

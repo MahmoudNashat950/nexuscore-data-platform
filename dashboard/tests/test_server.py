@@ -62,6 +62,7 @@ def test_api_endpoints_return_json_and_validate_params():
         patch.object(bi_intelligence, "fetch_business_impact", return_value=sample),
         patch.object(ai_readiness, "execute_catalog_preview", return_value=sample),
         patch.object(ops_center, "fetch_device_troubleshooting", return_value=sample),
+        patch.object(ops_center, "fetch_commissioning_readiness", return_value=sample),
         _running_server() as base,
     ):
         for ep in (
@@ -75,6 +76,7 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/ai-catalog",
             "/api/demo/ai-preview?question_id=exec-readiness-posture&hours=2",
             "/api/demo/device-detail?device_id=00000000-0000-4000-8000-000000000001&hours=24",
+            "/api/demo/commissioning?freshness_threshold=30",
         ):
             with urllib.request.urlopen(f"{base}{ep}", timeout=5) as res:
                 assert res.status == 200

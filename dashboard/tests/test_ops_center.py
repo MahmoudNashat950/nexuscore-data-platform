@@ -165,3 +165,62 @@ def test_device_troubleshooting_missing_device_raises_lookup_error() -> None:
         ops_center.fetch_device_troubleshooting(
             conn, tenant_id=TENANT_ID, device_id=DEV_ID, hours=24, reference_time=REF_TIME
         )
+
+
+def test_commissioning_readiness_groups_by_building_floor_room_and_labels_poc() -> None:
+    from unittest.mock import patch
+
+    from analytics.readings import FreshnessStatus, LatestDeviceReading
+    from dashboard import queries
+
+    b_a = uuid4()
+    fl_1 = uuid4()
+    rm_1 = uuid4()
+    rm_2 = uuid4()
+    hierarchy = {
+        "buildings": {b_a: {"building_name": "Building A"}},
+        "floors": {fl_1: {"floor_name": "Floor 1", "floor_number": 1}},
+        "rooms": {
+            rm_1: {"room_name": "A101 Office", "room_type": "office"},
+            rm_2: {"room_name": "A102 Office", "room_type": "office"},
+        },
+    }
+    latest = [
+        LatestDeviceReading(
+            device_id=uuid4(), device_code="TEMP-001", tenant_id=TENANT_ID, site_id=SITE_ID,
+            building_id=b_a, floor_id=fl_1, room_id=rm_1, device_type="environmental_sensor",
+            lifecycle_status="active", connectivity_status="online",
+            last_event_timestamp=REF_TIME - timedelta(seconds=5),
+            last_newer_event_ingested_at=REF_TIME, latest_measurements={"temperature": 22.0},
+            units={}, freshness_status=FreshnessStatus.FRESH, age_seconds=5.0,
+        ),
+        LatestDeviceReading(
+            device_id=uuid4(), device_code="HVAC-001", tenant_id=TENANT_ID, site_id=SITE_ID,
+            building_id=b_a, floor_id=fl_1, room_id=rm_2, device_type="hvac",
+            lifecycle_status="active", connectivity_status="offline",
+            last_event_timestamp=None, last_newer_event_ingested_at=None,
+            latest_measurements=None, units={}, freshness_status=FreshnessStatus.NEVER_SEEN,
+            age_seconds=None,
+        ),
+    ]
+    with (
+        patch.object(queries, "fetch_hierarchy", return_value=hierarchy),
+        patch.object(ops_center, "query_latest_readings", return_value=latest),
+    ):
+        res = ops_center.fetch_commissioning_readiness(
+            Mock(), tenant_id=TENANT_ID, reference_time=REF_TIME
+        )
+
+    assert res["inventory_basis"] == "simulated_poc_provisioned"
+    assert "simulated" in res["inventory_disclaimer"].lower()
+    assert res["summary"]["provisioned"] == 2
+    assert res["summary"]["fresh"] == 1
+    assert res["summary"]["never_seen"] == 1
+    assert res["summary"]["ready_rooms"] == 1
+    assert res["summary"]["incomplete_rooms"] == 1
+    assert len(res["buildings"]) == 1
+    assert len(res["floors"]) == 1
+    assert len(res["rooms"]) == 2
+    rm2_out = next(r for r in res["rooms"] if r["room_name"] == "A102 Office")
+    assert rm2_out["status"] == "attention"
+    assert rm2_out["attention_devices"][0]["device_code"] == "HVAC-001"

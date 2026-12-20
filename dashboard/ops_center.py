@@ -22,6 +22,7 @@ from analytics.readings import (
     MEASUREMENT_UNITS,
     FreshnessStatus,
     classify_freshness,
+    query_latest_readings,
 )
 from dashboard import queries
 
@@ -481,5 +482,182 @@ def fetch_device_troubleshooting(
             ),
             "items": quarantine_items,
         },
+        "provenance": queries.DEMO_PROVENANCE,
+    }
+
+
+def fetch_commissioning_readiness(
+    conn: psycopg.Connection,
+    *,
+    tenant_id: UUID,
+    building_id: UUID | None = None,
+    reference_time: datetime | None = None,
+    freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+) -> dict[str, Any]:
+    """Compare provisioned vs reporting devices by building, floor, and room (read-only).
+
+    Uses only devices actually provisioned in ``public.devices`` — never invents
+    external project BOMs or customer inventories.
+    """
+    if reference_time is not None and (
+        reference_time.tzinfo is None or reference_time.utcoffset() is None
+    ):
+        raise ValueError("reference_time must be timezone-aware")
+    ref_time = (
+        reference_time.astimezone(UTC)
+        if reference_time is not None
+        else datetime.now(UTC)
+    )
+
+    hierarchy = queries.fetch_hierarchy(
+        conn, tenant_id=tenant_id, statement_timeout_ms=statement_timeout_ms
+    )
+    latest = query_latest_readings(
+        conn,
+        tenant_id=tenant_id,
+        building_id=building_id,
+        limit=1000,
+        reference_time=ref_time,
+        freshness_threshold_seconds=freshness_threshold_seconds,
+        statement_timeout_ms=statement_timeout_ms,
+    )
+
+    rooms_meta = hierarchy["rooms"]
+    floors_meta = hierarchy["floors"]
+    buildings_meta = hierarchy["buildings"]
+
+    def _empty_bucket() -> dict[str, Any]:
+        return {
+            "provisioned": 0,
+            "fresh": 0,
+            "stale": 0,
+            "never_seen": 0,
+            "clock_anomaly": 0,
+        }
+
+    def _finalize(slot: dict[str, Any]) -> dict[str, Any]:
+        prov = slot["provisioned"]
+        ever = prov - slot["never_seen"]
+        live_pct = round(100.0 * slot["fresh"] / prov, 1) if prov > 0 else 0.0
+        seen_pct = round(100.0 * ever / prov, 1) if prov > 0 else 0.0
+        status = (
+            "complete"
+            if prov > 0 and slot["fresh"] == prov
+            else ("attention" if slot["never_seen"] > 0 or slot["clock_anomaly"] > 0 else "partial")
+        )
+        return {
+            **slot,
+            "ever_reported": ever,
+            "live_reporting_pct": live_pct,
+            "commissioning_seen_pct": seen_pct,
+            "status": status,
+        }
+
+    overall = _empty_bucket()
+    by_building: dict[UUID, dict[str, Any]] = {}
+    by_floor: dict[UUID, dict[str, Any]] = {}
+    by_room: dict[UUID, dict[str, Any]] = {}
+
+    for r in latest:
+        status_key = r.freshness_status.value
+        overall["provisioned"] += 1
+        overall[status_key] += 1
+
+        b_slot = by_building.setdefault(
+            r.building_id,
+            {
+                "building_id": str(r.building_id),
+                "building_name": buildings_meta.get(r.building_id, {}).get(
+                    "building_name", str(r.building_id)
+                ),
+                **_empty_bucket(),
+            },
+        )
+        b_slot["provisioned"] += 1
+        b_slot[status_key] += 1
+
+        fl_info = floors_meta.get(r.floor_id, {})
+        f_slot = by_floor.setdefault(
+            r.floor_id,
+            {
+                "floor_id": str(r.floor_id),
+                "building_id": str(r.building_id),
+                "building_name": b_slot["building_name"],
+                "floor_name": fl_info.get("floor_name", str(r.floor_id)),
+                "floor_number": fl_info.get("floor_number", 0),
+                **_empty_bucket(),
+            },
+        )
+        f_slot["provisioned"] += 1
+        f_slot[status_key] += 1
+
+        rm_info = rooms_meta.get(r.room_id, {})
+        rm_slot = by_room.setdefault(
+            r.room_id,
+            {
+                "room_id": str(r.room_id),
+                "building_id": str(r.building_id),
+                "building_name": b_slot["building_name"],
+                "floor_id": str(r.floor_id),
+                "floor_name": f_slot["floor_name"],
+                "floor_number": f_slot["floor_number"],
+                "room_name": rm_info.get("room_name", str(r.room_id)),
+                "room_type": rm_info.get("room_type", "unknown"),
+                "attention_devices": [],
+                **_empty_bucket(),
+            },
+        )
+        rm_slot["provisioned"] += 1
+        rm_slot[status_key] += 1
+        if r.freshness_status is not FreshnessStatus.FRESH:
+            rm_slot["attention_devices"].append(
+                {
+                    "device_id": str(r.device_id),
+                    "device_code": r.device_code,
+                    "device_type": r.device_type,
+                    "freshness_status": status_key,
+                }
+            )
+
+    buildings_out = [
+        _finalize(slot)
+        for slot in sorted(by_building.values(), key=lambda x: x["building_name"])
+    ]
+    floors_out = [
+        _finalize(slot)
+        for slot in sorted(
+            by_floor.values(), key=lambda x: (x["building_name"], x["floor_number"])
+        )
+    ]
+    rooms_out = [
+        _finalize(slot)
+        for slot in sorted(
+            by_room.values(),
+            key=lambda x: (x["building_name"], x["floor_number"], x["room_name"]),
+        )
+    ]
+
+    ready_rooms = sum(1 for rm in rooms_out if rm["status"] == "complete")
+    summary = {
+        **_finalize(overall),
+        "total_rooms": len(rooms_out),
+        "ready_rooms": ready_rooms,
+        "incomplete_rooms": len(rooms_out) - ready_rooms,
+    }
+
+    return {
+        "generated_at": ref_time.isoformat(),
+        "building_id": str(building_id) if building_id is not None else None,
+        "freshness_threshold_seconds": float(freshness_threshold_seconds),
+        "inventory_basis": "simulated_poc_provisioned",
+        "inventory_disclaimer": (
+            "SIMULATED / PROVISIONED POC INVENTORY ONLY — reflects deterministic devices "
+            "provisioned in public.devices. Does not represent an external Digitalcom project BOM."
+        ),
+        "summary": summary,
+        "buildings": buildings_out,
+        "floors": floors_out,
+        "rooms": rooms_out,
         "provenance": queries.DEMO_PROVENANCE,
     }

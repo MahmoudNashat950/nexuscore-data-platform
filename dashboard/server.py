@@ -366,6 +366,21 @@ def make_handler(
                     self._send_json(HTTPStatus.OK, payload, head_only=head_only)
                     return
 
+                if path == "/api/demo/commissioning":
+                    building_id = _parse_optional_uuid(params, "building_id")
+                    threshold = _parse_positive_float_param(
+                        params, "freshness_threshold", DEFAULT_FRESHNESS_SECONDS
+                    )
+                    with db_pool.connection() as conn:
+                        payload = ops_center.fetch_commissioning_readiness(
+                            conn,
+                            tenant_id=tenant_id,
+                            building_id=building_id,
+                            freshness_threshold_seconds=threshold,
+                        )
+                    self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"}, head_only=head_only)
             except LookupError as exc:
                 self._send_json(

@@ -53,6 +53,10 @@
           <span class="nav-label">Asset Health</span>
           <span class="nav-pill warn hidden" id="navAssetWarnCount">0</span>
         </button>
+        <button type="button" class="nav-item" data-view="commissioning">
+          <span class="nav-icon" aria-hidden="true">☑</span>
+          <span class="nav-label">Commissioning Readiness</span>
+        </button>
         <button type="button" class="nav-item" data-view="operations">
           <span class="nav-icon" aria-hidden="true">▦</span>
           <span class="nav-label">Building Operations</span>
@@ -162,6 +166,9 @@
 
         <!-- 4. ASSET HEALTH -->
         <section class="view-panel" id="view-assets" data-view-panel="assets"></section>
+
+        <!-- 4b. COMMISSIONING READINESS (Phase 1 Feature 2) -->
+        <section class="view-panel" id="view-commissioning" data-view-panel="commissioning"></section>
 
         <!-- 5. BUILDING OPERATIONS -->
         <section class="view-panel" id="view-operations" data-view-panel="operations"></section>
