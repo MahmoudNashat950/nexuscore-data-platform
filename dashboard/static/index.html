@@ -3,222 +3,188 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>NexusCore — Smart Building Operations Dashboard (Simulated Demo)</title>
+  <title>NexusCore — Smart Building Business Intelligence (Simulated Demo)</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <!-- Persistent Simulated Data Disclaimer -->
   <div class="disclaimer-banner" role="alert">
     <span class="badge badge-amber">SIMULATED DEMO DATA</span>
-    <span>
+    <span class="disclaimer-copy">
       NexusCore POC topology (Main Campus · Building A &amp; B) backed by an isolated disposable TimescaleDB instance.
-      No live Software Backend, physical hardware, or AI forecasting is connected.
+      No live Software Backend, physical hardware, financial tariff model, or live AI inference is connected.
     </span>
   </div>
 
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">NC</div>
-      <div>
-        <h1>NexusCore Operations</h1>
-        <p class="subtitle">Executive &amp; Data Engineering Telemetry Overview</p>
-      </div>
-    </div>
-    <div class="status-cluster">
-      <div class="live-pill" id="livePill">
-        <span class="pulse-dot" id="pulseDot"></span>
-        <span id="liveText">Live 5s</span>
-      </div>
-      <div class="timestamp-box">
-        <span class="muted">Updated</span>
-        <strong id="lastUpdated">—</strong>
-      </div>
-    </div>
-  </header>
+  <div class="app-shell">
+    <!-- Mobile Sidebar Backdrop -->
+    <div class="sidebar-backdrop hidden" id="sidebarBackdrop"></div>
 
-  <main class="container">
-    <section class="filter-bar card" aria-label="Dashboard Filters">
-      <label class="filter-field">
-        <span>Building</span>
-        <select id="buildingFilter">
-          <option value="">All Buildings</option>
-        </select>
-      </label>
-      <label class="filter-field">
-        <span>Device Type</span>
-        <select id="deviceTypeFilter">
-          <option value="">All Device Types</option>
-        </select>
-      </label>
-      <label class="filter-field">
-        <span>Freshness Threshold</span>
-        <select id="thresholdFilter">
-          <option value="30" selected>30 seconds (POC default)</option>
-          <option value="60">60 seconds</option>
-          <option value="120">120 seconds</option>
-        </select>
-      </label>
-      <div class="filter-actions">
-        <button type="button" class="btn btn-secondary" id="toggleAutoBtn">Pause Auto-Refresh</button>
-        <button type="button" class="btn btn-primary" id="refreshBtn">Refresh Now</button>
-      </div>
-    </section>
-
-    <div class="error-banner hidden" id="errorBanner" role="status"></div>
-
-    <section class="kpi-grid" aria-label="Executive KPIs">
-      <article class="card kpi-card">
-        <div class="kpi-label">Fleet Reporting</div>
-        <div class="kpi-value" id="kpiReportingPct">—</div>
-        <div class="kpi-sub" id="kpiFleetCounts">Loading inventory…</div>
-      </article>
-      <article class="card kpi-card">
-        <div class="kpi-label">Attention Needed</div>
-        <div class="kpi-value kpi-warn" id="kpiAttention">—</div>
-        <div class="kpi-sub" id="kpiAttentionSub">Stale · Never seen · Anomaly</div>
-      </article>
-      <article class="card kpi-card">
-        <div class="kpi-label">Campus Feeder Power</div>
-        <div class="kpi-value kpi-cyan" id="kpiFeederKw">—</div>
-        <div class="kpi-sub" id="kpiEndUseSub">HVAC &amp; lighting tracked separately</div>
-      </article>
-      <article class="card kpi-card">
-        <div class="kpi-label">Space Occupancy</div>
-        <div class="kpi-value kpi-violet" id="kpiOccupancyPct">—</div>
-        <div class="kpi-sub" id="kpiOccupancySub">Fresh occupancy sensors</div>
-      </article>
-      <article class="card kpi-card">
-        <div class="kpi-label">Indoor &amp; Server Climate</div>
-        <div class="kpi-value" id="kpiAvgTemp">—</div>
-        <div class="kpi-sub" id="kpiClimateSub">Server peak · Humidity · AQ (unratified)</div>
-      </article>
-      <article class="card kpi-card">
-        <div class="kpi-label">Data Quality (24h)</div>
-        <div class="kpi-value" id="kpiQuarantineCount">—</div>
-        <div class="kpi-sub" id="kpiAcceptanceSub">Quarantined payloads · acceptance %</div>
-      </article>
-    </section>
-
-    <section class="two-col">
-      <article class="card panel">
-        <div class="panel-header">
-          <div>
-            <h2>Historical Telemetry Trends (2h)</h2>
-            <p class="panel-sub">Real TimescaleDB hypertable window · 5-minute buckets · per-device averaged</p>
-          </div>
-          <div class="tab-group" role="tablist" aria-label="Trend Metric">
-            <button type="button" class="tab active" data-metric="power">Power Load</button>
-            <button type="button" class="tab" data-metric="temperature">Temperature</button>
-            <button type="button" class="tab" data-metric="occupancy">Occupancy %</button>
-          </div>
-        </div>
-        <div class="chart-wrap" id="trendChart">
-          <div class="empty-state">Loading historical trend series…</div>
-        </div>
-        <div class="chart-legend" id="trendLegend"></div>
-      </article>
-
-      <article class="card panel">
-        <div class="panel-header">
-          <div>
-            <h2>Actionable Operational Insights</h2>
-            <p class="panel-sub">Deterministic Python rules · Non-AI</p>
-          </div>
-          <span class="badge badge-slate">Rule-Based · Non-AI</span>
-        </div>
-        <div class="insights-list" id="insightsList">
-          <div class="empty-state">Evaluating operational rules…</div>
-        </div>
-      </article>
-    </section>
-
-    <section class="two-col">
-      <article class="card panel">
-        <div class="panel-header">
-          <div>
-            <h2>Building &amp; Room Operations</h2>
-            <p class="panel-sub">Click any room to filter the live device table below</p>
-          </div>
-          <div id="buildingTotals" class="building-totals"></div>
-        </div>
-        <div id="roomsGrid" class="rooms-container">
-          <div class="empty-state">Loading rooms…</div>
-        </div>
-      </article>
-
-      <article class="card panel">
-        <div class="panel-header">
-          <div>
-            <h2>Data-Quality &amp; Quarantine Monitor</h2>
-            <p class="panel-sub">Durable rejections isolated from valid telemetry</p>
-          </div>
-          <span class="badge badge-slate" id="quarantineRateBadge">—</span>
-        </div>
-        <div id="quarantineBars" class="bars-list"></div>
-        <div class="mini-table-wrap">
-          <table class="data-table compact">
-            <thead>
-              <tr>
-                <th>Time (UTC)</th>
-                <th>Reason</th>
-                <th>Event / Device Ref</th>
-              </tr>
-            </thead>
-            <tbody id="quarantineTableBody">
-              <tr><td colspan="3" class="empty-cell">No quarantined events yet.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </article>
-    </section>
-
-    <section class="card panel">
-      <div class="panel-header wrap">
+    <!-- Left Product Navigation Rail -->
+    <aside class="sidebar" id="sidebar" aria-label="Product Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">NC</div>
         <div>
-          <h2>Device Fleet &amp; Latest Readings</h2>
-          <p class="panel-sub">Event-time freshness classification (DEC-DE-05) · POC units (DEC-DE-06; air_quality unratified)</p>
+          <div class="brand-title">NexusCore BI</div>
+          <div class="brand-sub">Building Intelligence</div>
         </div>
-        <div class="fleet-controls">
-          <span class="active-room-chip hidden" id="activeRoomChip">
-            <span id="activeRoomLabel"></span>
-            <button type="button" id="clearRoomBtn" aria-label="Clear room filter">×</button>
-          </span>
-          <input type="search" id="searchInput" class="search-input" placeholder="Search code, room, building, type…" />
+        <button type="button" class="icon-btn mobile-only" id="closeNavBtn" aria-label="Close navigation">✕</button>
+      </div>
+
+      <nav class="nav-scroll">
+        <div class="nav-group-label">Executive &amp; Impact</div>
+        <button type="button" class="nav-item active" data-view="overview">
+          <span class="nav-icon" aria-hidden="true">◈</span>
+          <span class="nav-label">Executive Overview</span>
+        </button>
+        <button type="button" class="nav-item" data-view="impact">
+          <span class="nav-icon" aria-hidden="true">⚡</span>
+          <span class="nav-label">Business Impact Center</span>
+          <span class="nav-pill" id="navImpactCount">—</span>
+        </button>
+
+        <div class="nav-group-label">Building Intelligence</div>
+        <button type="button" class="nav-item" data-view="energy">
+          <span class="nav-icon" aria-hidden="true">∿</span>
+          <span class="nav-label">Energy Intelligence</span>
+        </button>
+        <button type="button" class="nav-item" data-view="assets">
+          <span class="nav-icon" aria-hidden="true">◉</span>
+          <span class="nav-label">Asset Health</span>
+          <span class="nav-pill warn hidden" id="navAssetWarnCount">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="operations">
+          <span class="nav-icon" aria-hidden="true">▦</span>
+          <span class="nav-label">Building Operations</span>
+        </button>
+        <button type="button" class="nav-item" data-view="environment">
+          <span class="nav-icon" aria-hidden="true">◎</span>
+          <span class="nav-label">Indoor Environment</span>
+        </button>
+        <button type="button" class="nav-item" data-view="occupancy">
+          <span class="nav-icon" aria-hidden="true">◫</span>
+          <span class="nav-label">Occupancy Intelligence</span>
+        </button>
+
+        <div class="nav-group-label">Trust &amp; AI Readiness</div>
+        <button type="button" class="nav-item" data-view="quality">
+          <span class="nav-icon" aria-hidden="true">✓</span>
+          <span class="nav-label">Data Quality &amp; Reliability</span>
+        </button>
+        <button type="button" class="nav-item" data-view="ai">
+          <span class="nav-icon" aria-hidden="true">✦</span>
+          <span class="nav-label">AI Assistant Experience</span>
+          <span class="nav-pill violet">Preview</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-meta-row">
+          <span class="muted">SQL Mode</span>
+          <span class="badge badge-slate">READ ONLY</span>
+        </div>
+        <div class="sidebar-meta-row">
+          <span class="muted">AI Governance</span>
+          <span class="badge badge-violet">DEC-AI Pending</span>
         </div>
       </div>
+    </aside>
 
-      <div class="pill-row" id="freshnessPills" role="group" aria-label="Freshness Filter">
-        <button type="button" class="pill active" data-freshness="">All</button>
-        <button type="button" class="pill" data-freshness="fresh">Fresh</button>
-        <button type="button" class="pill" data-freshness="stale">Stale</button>
-        <button type="button" class="pill" data-freshness="never_seen">Never Seen</button>
-        <button type="button" class="pill" data-freshness="clock_anomaly">Clock Anomaly</button>
-      </div>
+    <!-- Main Workspace -->
+    <div class="main-column">
+      <header class="workspace-header">
+        <div class="header-left">
+          <button type="button" class="icon-btn mobile-only" id="openNavBtn" aria-label="Open navigation">☰</button>
+          <div>
+            <h1 id="viewTitle">Executive Overview</h1>
+            <p class="view-subtitle" id="viewSubtitle">
+              Campus operational readiness, priority business decisions, and verified telemetry posture
+            </p>
+          </div>
+        </div>
+        <div class="header-right">
+          <div class="live-pill" id="livePill">
+            <span class="pulse-dot" id="pulseDot"></span>
+            <span id="liveText">Live 5s</span>
+          </div>
+          <div class="timestamp-box">
+            <span class="muted">Updated (UTC)</span>
+            <strong id="lastUpdated">—</strong>
+          </div>
+        </div>
+      </header>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Device</th>
-              <th>Location</th>
-              <th>Type</th>
-              <th>Freshness</th>
-              <th>Age</th>
-              <th>Latest Measurements</th>
-              <th>Event Time (UTC)</th>
-            </tr>
-          </thead>
-          <tbody id="devicesTableBody">
-            <tr><td colspan="7" class="empty-cell">Loading device fleet…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+      <!-- Global Scope & Filter Bar -->
+      <section class="scope-bar" aria-label="Global Scope Controls">
+        <div class="scope-fields">
+          <label class="filter-field">
+            <span>Building Scope</span>
+            <select id="buildingFilter">
+              <option value="">All Buildings (Main Campus)</option>
+            </select>
+          </label>
+          <label class="filter-field">
+            <span>Analysis Window</span>
+            <select id="hoursFilter">
+              <option value="1">Last 1 hour</option>
+              <option value="2" selected>Last 2 hours</option>
+              <option value="6">Last 6 hours</option>
+              <option value="24">Last 24 hours</option>
+            </select>
+          </label>
+          <label class="filter-field">
+            <span>Freshness SLA</span>
+            <select id="thresholdFilter">
+              <option value="30" selected>30s (POC default)</option>
+              <option value="60">60s</option>
+              <option value="120">120s</option>
+            </select>
+          </label>
+        </div>
+        <div class="scope-actions">
+          <button type="button" class="btn btn-secondary" id="toggleAutoBtn">Pause Live</button>
+          <button type="button" class="btn btn-primary" id="refreshBtn">Refresh</button>
+        </div>
+      </section>
 
-  <footer class="footer">
-    <span>NexusCore Data Engineering · Standalone Simulated Demo (dashboard/)</span>
-    <span>Read-only SQL (SET TRANSACTION READ ONLY) · No Software Backend mutation · No production API claim</span>
-  </footer>
+      <div class="error-banner hidden" id="errorBanner" role="status"></div>
+
+      <!-- Active View Container -->
+      <main class="view-container" id="viewContainer">
+        <!-- 1. EXECUTIVE OVERVIEW -->
+        <section class="view-panel active" id="view-overview" data-view-panel="overview"></section>
+
+        <!-- 2. BUSINESS IMPACT CENTER -->
+        <section class="view-panel" id="view-impact" data-view-panel="impact"></section>
+
+        <!-- 3. ENERGY INTELLIGENCE -->
+        <section class="view-panel" id="view-energy" data-view-panel="energy"></section>
+
+        <!-- 4. ASSET HEALTH -->
+        <section class="view-panel" id="view-assets" data-view-panel="assets"></section>
+
+        <!-- 5. BUILDING OPERATIONS -->
+        <section class="view-panel" id="view-operations" data-view-panel="operations"></section>
+
+        <!-- 6. INDOOR ENVIRONMENT -->
+        <section class="view-panel" id="view-environment" data-view-panel="environment"></section>
+
+        <!-- 7. OCCUPANCY INTELLIGENCE -->
+        <section class="view-panel" id="view-occupancy" data-view-panel="occupancy"></section>
+
+        <!-- 8. DATA QUALITY & RELIABILITY -->
+        <section class="view-panel" id="view-quality" data-view-panel="quality"></section>
+
+        <!-- 9. AI ASSISTANT EXPERIENCE -->
+        <section class="view-panel" id="view-ai" data-view-panel="ai"></section>
+      </main>
+
+      <footer class="footer">
+        <span>NexusCore Data Engineering · Business Intelligence Experience (Simulated Demo)</span>
+        <span>Read-only SQL (SET TRANSACTION READ ONLY) · Zero financial/predictive fabrication · No Software Backend writes</span>
+      </footer>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>
