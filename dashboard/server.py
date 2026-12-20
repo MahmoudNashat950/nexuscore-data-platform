@@ -287,6 +287,23 @@ def make_handler(
                     self._send_json(HTTPStatus.OK, payload, head_only=head_only)
                     return
 
+                if path == "/api/demo/analytics":
+                    building_id = _parse_optional_uuid(params, "building_id")
+                    hours = _parse_int_param(params, "hours", 2, 1, 24)
+                    threshold = _parse_positive_float_param(
+                        params, "freshness_threshold", DEFAULT_FRESHNESS_SECONDS
+                    )
+                    with db_pool.connection() as conn:
+                        payload = queries.fetch_advanced_analytics(
+                            conn,
+                            tenant_id=tenant_id,
+                            building_id=building_id,
+                            hours=hours,
+                            freshness_threshold_seconds=threshold,
+                        )
+                    self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"}, head_only=head_only)
             except (BadRequestError, ValueError) as exc:
                 self._send_json(

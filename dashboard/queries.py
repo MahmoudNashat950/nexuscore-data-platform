@@ -9,6 +9,12 @@ from uuid import UUID
 
 import psycopg
 
+from analytics.domain_metrics import (
+    query_energy_analytics,
+    query_environment_hvac_analytics,
+    query_occupancy_and_coverage,
+)
+from analytics.metrics import query_ingestion_health
 from analytics.readings import (
     DEFAULT_FRESHNESS_SECONDS,
     DEFAULT_STATEMENT_TIMEOUT_MS,
@@ -923,5 +929,100 @@ def fetch_devices(
         "generated_at": ref_time.isoformat(),
         "total": len(items),
         "devices": items,
+        "provenance": DEMO_PROVENANCE,
+    }
+
+
+def fetch_advanced_analytics(
+    conn: psycopg.Connection,
+    *,
+    tenant_id: UUID,
+    building_id: UUID | None = None,
+    hours: int = 2,
+    reference_time: datetime | None = None,
+    freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+) -> dict[str, Any]:
+    """Return read-only OPS-004 ingestion health and ANA-003..010 domain analytics."""
+    window_hours = _require_positive_int("hours", hours, MAX_TREND_HOURS)
+    if reference_time is not None and (
+        reference_time.tzinfo is None or reference_time.utcoffset() is None
+    ):
+        raise ValueError("reference_time must be timezone-aware")
+    ref_time = (
+        reference_time.astimezone(UTC)
+        if reference_time is not None
+        else datetime.now(UTC)
+    )
+    start_time = ref_time - timedelta(hours=window_hours)
+
+    health = query_ingestion_health(
+        conn,
+        tenant_id=tenant_id,
+        window_hours=window_hours,
+        reference_time=ref_time,
+        freshness_threshold_seconds=freshness_threshold_seconds,
+        statement_timeout_ms=statement_timeout_ms,
+    )
+    energy = query_energy_analytics(
+        conn,
+        tenant_id=tenant_id,
+        start_time=start_time,
+        end_time=ref_time,
+        building_id=building_id,
+        statement_timeout_ms=statement_timeout_ms,
+    )
+    climate_hvac = dict(
+        query_environment_hvac_analytics(
+            conn,
+            tenant_id=tenant_id,
+            start_time=start_time,
+            end_time=ref_time,
+            building_id=building_id,
+            statement_timeout_ms=statement_timeout_ms,
+        )
+    )
+    climate_hvac["air_quality_unit"] = AIR_QUALITY_UNIT_LABEL
+    occupancy_coverage = query_occupancy_and_coverage(
+        conn,
+        tenant_id=tenant_id,
+        start_time=start_time,
+        end_time=ref_time,
+        building_id=building_id,
+        statement_timeout_ms=statement_timeout_ms,
+    )
+
+    return {
+        "generated_at": ref_time.isoformat(),
+        "window_hours": window_hours,
+        "window_start": start_time.isoformat(),
+        "window_end": ref_time.isoformat(),
+        "building_id": str(building_id) if building_id is not None else None,
+        "ingestion_health": {
+            "scope": "tenant_wide",
+            "persisted_telemetry_count": health.persisted_telemetry_count,
+            "dedup_processed_count": health.dedup_processed_count,
+            "tenant_or_unattributed_quarantined_count": health.tenant_or_unattributed_quarantined_count,
+            "total_handled_count": health.total_handled_count,
+            "acceptance_rate_pct": health.acceptance_rate_pct,
+            "rejection_rate_pct": health.rejection_rate_pct,
+            "quarantine_by_reason": [
+                {"rejection_reason": reason, "count": count}
+                for reason, count in health.quarantine_by_reason
+            ],
+            "p50_lag_seconds": health.p50_lag_seconds,
+            "p95_lag_seconds": health.p95_lag_seconds,
+            "max_lag_seconds": health.max_lag_seconds,
+            "negative_lag_count": health.negative_lag_count,
+            "fleet_total": health.fleet_total,
+            "fleet_fresh": health.fleet_fresh,
+            "fleet_stale": health.fleet_stale,
+            "fleet_never_seen": health.fleet_never_seen,
+            "fleet_clock_anomaly": health.fleet_clock_anomaly,
+            "fleet_reporting_ratio": health.fleet_reporting_ratio,
+        },
+        "energy": energy,
+        "environment_hvac": climate_hvac,
+        "occupancy_coverage": occupancy_coverage,
         "provenance": DEMO_PROVENANCE,
     }

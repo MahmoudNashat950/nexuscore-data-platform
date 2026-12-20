@@ -58,6 +58,7 @@ def test_api_endpoints_return_json_and_validate_params():
         patch.object(queries, "fetch_trends", return_value=sample),
         patch.object(queries, "fetch_devices", return_value=sample),
         patch.object(queries, "fetch_quarantine_summary", return_value=sample),
+        patch.object(queries, "fetch_advanced_analytics", return_value=sample),
         _running_server() as base,
     ):
         for ep in (
@@ -66,6 +67,7 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/trends?hours=2&bucket_minutes=5",
             "/api/demo/devices?freshness=fresh&search=TEMP",
             "/api/demo/quarantine?hours=24&limit=10",
+            "/api/demo/analytics?hours=2&freshness_threshold=30",
         ):
             with urllib.request.urlopen(f"{base}{ep}", timeout=5) as res:
                 assert res.status == 200
@@ -79,6 +81,9 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/trends?hours=99",
             "/api/demo/devices?freshness=invalid",
             "/api/demo/devices?device_type=unknown",
+            "/api/demo/analytics?hours=0",
+            "/api/demo/analytics?hours=48",
+            "/api/demo/analytics?building_id=bad-uuid",
         ):
             with pytest.raises(urllib.error.HTTPError) as exc:
                 urllib.request.urlopen(f"{base}{bad}", timeout=5)

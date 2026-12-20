@@ -240,3 +240,65 @@ def test_fetch_devices_filters_by_freshness_and_search():
 
     with pytest.raises(ValueError, match="Unsupported freshness filter"):
         queries.fetch_devices(Mock(), tenant_id=TENANT_ID, freshness="bogus")
+
+
+def test_fetch_advanced_analytics_combines_health_and_domain_metrics():
+    from analytics.metrics import IngestionHealthReport
+
+    fake_health = IngestionHealthReport(
+        tenant_id=TENANT_ID,
+        window_hours=2,
+        window_start=REF_TIME - timedelta(hours=2),
+        window_end=REF_TIME,
+        persisted_telemetry_count=720,
+        dedup_processed_count=720,
+        tenant_or_unattributed_quarantined_count=6,
+        total_handled_count=726,
+        acceptance_rate_pct=99.174,
+        rejection_rate_pct=0.826,
+        quarantine_by_reason=(("duplicate_json_key", 4), ("unknown_device", 2)),
+        p50_lag_seconds=0.04,
+        p95_lag_seconds=0.11,
+        max_lag_seconds=0.25,
+        negative_lag_count=0,
+        fleet_total=100,
+        fleet_fresh=91,
+        fleet_stale=6,
+        fleet_never_seen=3,
+        fleet_clock_anomaly=0,
+        fleet_reporting_ratio=0.91,
+    )
+    fake_energy = {"total_feeder_energy_kwh": 42.5, "total_counter_resets": 0, "meters": []}
+    fake_env = {"avg_temp_c": 22.1, "air_quality_unit": "unknown", "hvac_cooling_duty_pct": 60.0}
+    fake_occ = {"deduplicated_occupancy_rate_pct": 55.0, "total_downtime_gaps": 2, "devices": []}
+
+    with (
+        patch.object(queries, "query_ingestion_health", return_value=fake_health),
+        patch.object(queries, "query_energy_analytics", return_value=fake_energy),
+        patch.object(queries, "query_environment_hvac_analytics", return_value=fake_env),
+        patch.object(queries, "query_occupancy_and_coverage", return_value=fake_occ),
+    ):
+        res = queries.fetch_advanced_analytics(
+            Mock(),
+            tenant_id=TENANT_ID,
+            building_id=BLDG_A,
+            hours=2,
+            reference_time=REF_TIME,
+        )
+
+    assert res["window_hours"] == 2
+    assert res["building_id"] == str(BLDG_A)
+    assert res["ingestion_health"]["scope"] == "tenant_wide"
+    assert res["ingestion_health"]["p95_lag_seconds"] == 0.11
+    assert res["ingestion_health"]["quarantine_by_reason"][0] == {
+        "rejection_reason": "duplicate_json_key",
+        "count": 4,
+    }
+    assert res["energy"]["total_feeder_energy_kwh"] == 42.5
+    assert res["environment_hvac"]["air_quality_unit"] == "unknown (unratified)"
+    assert res["occupancy_coverage"]["deduplicated_occupancy_rate_pct"] == 55.0
+    assert res["provenance"]["mode"] == "simulated_demo"
+    assert res["provenance"]["ai_enabled"] is False
+
+    with pytest.raises(ValueError, match="hours must be an integer between 1 and 24"):
+        queries.fetch_advanced_analytics(Mock(), tenant_id=TENANT_ID, hours=48)
