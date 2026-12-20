@@ -3,50 +3,48 @@
   "use strict";
 
   const VIEW_META = {
-    overview: {
-      title: "Executive Overview",
-      subtitle: "Campus operational readiness, priority business decisions, and verified telemetry posture",
+    home: {
+      title: "Home",
+      subtitle: "Building operating status, top priority issue, and recommended next actions",
     },
-    impact: {
-      title: "Business Impact Center",
-      subtitle: "Prioritized operational decisions backed by verifiable telemetry evidence and recommended actions",
+    actions: {
+      title: "Actions",
+      subtitle: "Prioritized operational issues with evidence and recommended next steps",
     },
     energy: {
-      title: "Energy Intelligence",
-      subtitle: "Reset-safe feeder kWh consumption, separated HVAC/lighting end-use loads, and unoccupied waste",
+      title: "Energy",
+      subtitle: "Building power demand, reset-safe consumption, and unoccupied energy usage",
     },
-    assets: {
-      title: "Asset Health",
-      subtitle: "Device availability, freshness SLA triage, downtime gaps, and searchable live fleet telemetry",
+    spaces: {
+      title: "Spaces & Comfort",
+      subtitle: "Building and room conditions, indoor climate, and space occupancy",
     },
-    commissioning: {
-      title: "Commissioning Readiness",
-      subtitle: "Provisioned vs reporting devices by building, floor, and room (simulated POC inventory)",
+    devices: {
+      title: "Devices & Handover",
+      subtitle: "Device reporting issues, troubleshooting, and project handover readiness",
     },
-    operations: {
-      title: "Building Operations",
-      subtitle: "Building-by-building and room-level operational matrix with live room inspection",
+    ask: {
+      title: "Ask NexusCore",
+      subtitle: "Business questions answered from verified read-only building data (Demo Preview)",
     },
-    environment: {
-      title: "Indoor Environment",
-      subtitle: "Server-room thermal compliance, comfort bands, HVAC cooling duty, and unratified air quality",
+    "eng-trust": {
+      title: "Pipeline & Data Trust",
+      subtitle: "Engineering & Data — Ingestion health, lag percentiles, and quarantine ledger",
     },
-    occupancy: {
-      title: "Occupancy Intelligence",
-      subtitle: "Room-deduplicated space utilization and occupancy-to-energy alignment",
+    "eng-export": {
+      title: "Data Export",
+      subtitle: "Engineering & Data — Bounded read-only CSV and JSON telemetry export",
     },
-    quality: {
-      title: "Data Quality & Reliability",
-      subtitle: "Pipeline acceptance rates, ingestion lag percentiles, clock anomalies, and durable quarantine ledger",
-    },
-    ai: {
-      title: "AI Assistant Experience",
-      subtitle: "Categorized business question catalog, deterministic read-only tool previews, and governance boundaries",
+    "eng-contracts": {
+      title: "System & AI Contracts",
+      subtitle: "Engineering & Data — Read-only agent tool contracts and AI governance boundaries",
     },
   };
 
   const state = {
-    activeView: "overview",
+    activeView: "home",
+    spacesSubTab: "operations",
+    devicesSubTab: "assets",
     buildingId: "",
     hours: 2,
     threshold: 30,
@@ -286,179 +284,277 @@
     `;
   }
 
-  /* ---- 1. EXECUTIVE OVERVIEW ---- */
-  function renderOverview() {
-    const el = document.getElementById("view-overview");
+  function _plainDecisionMeta(d) {
+    const id = d.id || "";
+    if (id === "impact-server-thermal" || id === "server-room-thermal") {
+      return {
+        title: "Server room is running above its 22.0°C safe limit",
+        ctaLabel: "Inspect room →",
+        goto: "spaces",
+        subTab: "environment",
+      };
+    }
+    if (id === "impact-unoccupied-energy" || id === "unoccupied-energy-waste") {
+      return {
+        title: "Empty rooms are using active HVAC or lighting power",
+        ctaLabel: "View energy →",
+        goto: "energy",
+      };
+    }
+    if (
+      id === "impact-asset-visibility" ||
+      id === "stale-devices" ||
+      id === "never-seen-devices" ||
+      id === "clock-anomaly-devices"
+    ) {
+      return {
+        title: "Some devices have stopped sending readings",
+        ctaLabel: "View silent devices →",
+        goto: "devices",
+        subTab: "assets",
+        freshness: "stale",
+      };
+    }
+    if (id === "impact-comfort-drift") {
+      return {
+        title: "Some rooms are outside the target comfort temperature",
+        ctaLabel: "Inspect spaces →",
+        goto: "spaces",
+        subTab: "environment",
+      };
+    }
+    if (id === "impact-data-quality" || id === "quarantine-incidents") {
+      return {
+        title: "Some incoming readings were quarantined for data quality",
+        ctaLabel: "View data trust →",
+        goto: "eng-trust",
+      };
+    }
+    return {
+      title: d.title || "Operational item requires review",
+      ctaLabel: "View details →",
+      goto: "actions",
+    };
+  }
+
+  /* ---- 1. REDESIGNED HOME (Phase 1 Implementation) ---- */
+  function renderHome() {
+    const el = document.getElementById("view-home");
     const ov = state.data.overview;
     const imp = state.data.impact;
     const tr = state.data.trends;
-    if (!ov || !imp) {
-      el.innerHTML = `<div class="card empty-state">Loading executive overview…</div>`;
+
+    if (!ov && !imp) {
+      el.innerHTML = `<div class="card empty-state">Loading simulated building status…</div>`;
       return;
     }
 
-    const r = imp.readiness;
-    const c = r.components;
-    const attention = ov.fleet.stale + ov.fleet.never_seen + ov.fleet.clock_anomaly;
+    const fleet = ov ? ov.fleet : null;
+    const totalDevs = fleet ? fleet.total : 0;
+    const freshDevs = fleet ? fleet.fresh : 0;
+    const staleDevs = fleet ? fleet.stale : 0;
+    const neverDevs = fleet ? fleet.never_seen : 0;
+    const clockDevs = fleet ? fleet.clock_anomaly : 0;
+    const silentDevs = staleDevs + neverDevs + clockDevs;
 
-    const trendLines =
-      state.overviewTrendMetric === "temperature"
-        ? [
-            { key: "avg_temp_c", label: "Campus Avg (°C)", color: "#38bdf8" },
-            { key: "server_temp_c", label: "Server Rooms (°C)", color: "#f43f5e" },
-          ]
-        : state.overviewTrendMetric === "occupancy"
-        ? [{ key: "occupancy_pct", label: "Room Occupancy (%)", color: "#a78bfa" }]
-        : [
-            { key: "feeder_power_w", label: "Feeder Meters (W)", color: "#38bdf8" },
-            { key: "hvac_power_w", label: "HVAC End-Use (W)", color: "#f59e0b" },
-            { key: "lighting_power_w", label: "Lighting End-Use (W)", color: "#10b981" },
-          ];
-    const trendUnit =
-      state.overviewTrendMetric === "temperature"
-        ? "Temperature (°C)"
-        : state.overviewTrendMetric === "occupancy"
-        ? "Occupancy (%)"
-        : "Power (W — Feeder vs End-Use Separated)";
+    const decisions = imp && Array.isArray(imp.decisions) ? imp.decisions : [];
+    const fallbackInsights =
+      !decisions.length && ov && Array.isArray(ov.insights)
+        ? ov.insights.map((ins) => ({
+            id: ins.id,
+            severity: ins.severity === "high" ? "high" : ins.severity === "medium" ? "medium" : "info",
+            title: ins.title,
+            business_impact: ins.summary,
+            evidence: (ins.examples || []).join(", ") || "See detailed view for verified readings.",
+            recommended_action: ins.recommended_action,
+          }))
+        : [];
+    const activeItems = decisions.length ? decisions : fallbackInsights;
+    const topIssue = activeItems.length ? activeItems[0] : null;
+    const hasAttention = activeItems.length > 0 || silentDevs > 0;
 
-    const topDecisions = imp.decisions.slice(0, 3);
-    const roomsByBuilding = {};
-    for (const r of ov.rooms || []) {
-      roomsByBuilding[r.building_id] = (roomsByBuilding[r.building_id] || 0) + 1;
+    // Plain-language status sentence (zero unexplained 0-100 score)
+    const summaryParts = [];
+    if (fleet) {
+      summaryParts.push(`<strong>${freshDevs} of ${totalDevs} devices</strong> are reporting normally.`);
     }
-    const buildingsHtml = (ov.buildings || [])
-      .map(
-        (b) => `
-        <div class="contract-item">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <strong>${esc(b.building_name)}</strong>
-            <span class="badge ${b.stale_count + b.never_seen_count > 0 ? "badge-amber" : "badge-emerald"} num">
-              ${b.fresh_count}/${b.device_count} fresh
-            </span>
+    if (imp && imp.thermal_summary && imp.thermal_summary.server_exceedance_count > 0) {
+      summaryParts.push(
+        `<strong>${imp.thermal_summary.server_exceedance_count} server room(s)</strong> are above 22.0°C.`
+      );
+    }
+    if (imp && imp.waste_summary && imp.waste_summary.affected_rooms_count > 0) {
+      summaryParts.push(
+        `<strong>${imp.waste_summary.affected_rooms_count} empty room(s)</strong> are drawing active HVAC/lighting load.`
+      );
+    }
+    if (silentDevs > 0) {
+      summaryParts.push(`<strong>${silentDevs} device(s)</strong> are not reporting (current status unknown).`);
+    }
+    if (!hasAttention) {
+      summaryParts.push("No urgent thermal, energy, or reporting issues are active right now.");
+    }
+
+    const statusHtml = `
+      <section class="card status-hero ${hasAttention ? "state-attention" : "state-normal"}">
+        <div>
+          <div class="status-title-row">
+            <span class="status-dot-ring" aria-hidden="true"></span>
+            <h2 class="status-headline">${hasAttention ? "Operating With Attention Needed" : "Operating Normally"}</h2>
           </div>
-          <div class="room-metrics num">
-            <span>Feeder: <strong>${fmtKw(b.feeder_power_w)}</strong></span>
-            <span>Rooms: <strong>${roomsByBuilding[b.building_id] || 0}</strong></span>
-            <span>Avg Temp: <strong>${fmtNum(b.avg_temperature_c, "°C", 1)}</strong></span>
-          </div>
+          <p class="status-summary">${summaryParts.join(" ")}</p>
         </div>
-      `
-      )
-      .join("");
-
-    el.innerHTML = `
-      <div class="grid-hero">
-        <article class="card">
-          <div class="panel-header">
-            <div>
-              <h2>Operational Readiness</h2>
-              <p class="panel-sub">Transparent weighted telemetry posture</p>
-            </div>
-            <span class="badge ${r.band === "healthy" ? "badge-emerald" : r.band === "watch" ? "badge-amber" : "badge-rose"}">${esc(r.band.replace("_", " ").toUpperCase())}</span>
-          </div>
-          <div class="readiness-wrap">
-            ${renderReadinessGauge(r)}
-            <div class="component-bars">
-              <div class="bar-row">
-                <div class="bar-meta"><span>Fleet Reporting (35%)</span><strong class="num">${c.fleet_reporting_pct}%</strong></div>
-                <div class="bar-track"><div class="bar-fill emerald" style="width:${c.fleet_reporting_pct}%"></div></div>
-              </div>
-              <div class="bar-row">
-                <div class="bar-meta"><span>Data Acceptance (25%)</span><strong class="num">${c.data_acceptance_pct}%</strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width:${c.data_acceptance_pct}%"></div></div>
-              </div>
-              <div class="bar-row">
-                <div class="bar-meta"><span>Server Thermal SLA (20%)</span><strong class="num">${c.server_thermal_compliance_pct}%</strong></div>
-                <div class="bar-track"><div class="bar-fill ${c.server_thermal_compliance_pct < 100 ? "rose" : "emerald"}" style="width:${c.server_thermal_compliance_pct}%"></div></div>
-              </div>
-              <div class="bar-row">
-                <div class="bar-meta"><span>Unoccupied Alignment (20%)</span><strong class="num">${c.unoccupied_energy_alignment_pct}%</strong></div>
-                <div class="bar-track"><div class="bar-fill violet" style="width:${c.unoccupied_energy_alignment_pct}%"></div></div>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <div class="grid-kpi">
-          <article class="card kpi-card">
-            <div class="kpi-label">Avoidable Unoccupied Load</div>
-            <div class="kpi-value text-amber">${fmtKw(imp.waste_summary.total_avoidable_load_w)}</div>
-            <div class="kpi-sub">${imp.waste_summary.affected_rooms_count} vacant room(s) drawing HVAC/lighting · no tariff model</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Campus Feeder Demand</div>
-            <div class="kpi-value text-cyan">${fmtKw(ov.energy.feeder_power_w)}</div>
-            <div class="kpi-sub">Reset-safe ${fmtNum(imp.energy.total_feeder_energy_kwh, " kWh", 2)} (${state.hours}h)</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Server Room Peak Temp</div>
-            <div class="kpi-value ${imp.thermal_summary.server_exceedance_count > 0 ? "text-rose" : "text-emerald"}">${fmtNum(ov.environment.server_room_max_temp_c, "°C", 1)}</div>
-            <div class="kpi-sub">${imp.thermal_summary.server_exceedance_count}/${imp.thermal_summary.server_rooms_total} server rooms ≥ 22.0°C</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Fleet Attention Queue</div>
-            <div class="kpi-value ${attention > 0 ? "text-amber" : "text-emerald"}">${attention}</div>
-            <div class="kpi-sub">${ov.fleet.stale} stale · ${ov.fleet.never_seen} never seen · ${ov.fleet.clock_anomaly} clock skew</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Space Occupancy</div>
-            <div class="kpi-value text-violet">${fmtNum(ov.occupancy.occupancy_rate_pct, "%", 1)}</div>
-            <div class="kpi-sub">${ov.occupancy.occupied_rooms}/${ov.occupancy.monitored_rooms} monitored rooms occupied</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Pipeline Trust (24h)</div>
-            <div class="kpi-value text-emerald">${fmtNum(ov.quarantine.acceptance_rate_pct, "%", 1)}</div>
-            <div class="kpi-sub">${ov.quarantine.total_quarantined} quarantined · p95 lag ${fmtNum(imp.ingestion_health.p95_lag_seconds, "s", 2)}</div>
-          </article>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <article class="card">
-          <div class="panel-header">
-            <div>
-              <h2>Campus Telemetry Trajectory (${state.hours}h)</h2>
-              <p class="panel-sub">TimescaleDB hypertable · per-device averaged buckets</p>
-            </div>
-            <div class="tab-group" id="overviewTrendTabs">
-              <button type="button" class="tab-btn ${state.overviewTrendMetric === "power" ? "active" : ""}" data-metric="power">Power</button>
-              <button type="button" class="tab-btn ${state.overviewTrendMetric === "temperature" ? "active" : ""}" data-metric="temperature">Climate</button>
-              <button type="button" class="tab-btn ${state.overviewTrendMetric === "occupancy" ? "active" : ""}" data-metric="occupancy">Occupancy</button>
-            </div>
-          </div>
-          <div class="chart-wrap">${renderSvgLineChart(tr ? tr.series : [], trendLines, trendUnit)}</div>
-        </article>
-
-        <article class="card">
-          <div class="panel-header">
-            <div>
-              <h2>Campus Building Portfolio</h2>
-              <p class="panel-sub">Simulated Main Campus inventory comparison</p>
-            </div>
-            <button type="button" class="btn btn-secondary" data-goto="operations">Open Building Ops →</button>
-          </div>
-          ${buildingsHtml || `<div class="empty-state">No building rollups available.</div>`}
-        </article>
-      </div>
-
-      <article class="card">
-        <div class="panel-header">
-          <div>
-            <h2>Top Priority Executive Decisions</h2>
-            <p class="panel-sub">Evidence-based deterministic operational rules (Non-AI)</p>
-          </div>
-          <button type="button" class="btn btn-primary" data-goto="impact">Open Business Impact Center (${imp.decisions.length}) →</button>
-        </div>
-        <div class="decision-list">
-          ${topDecisions.length ? topDecisions.map(renderDecisionCard).join("") : `<div class="empty-state">All monitored operational KPIs are within nominal bounds.</div>`}
-        </div>
-      </article>
+        <button type="button" class="btn btn-secondary" data-goto="actions">
+          ${activeItems.length ? `View all ${activeItems.length} issue(s) →` : "View action center →"}
+        </button>
+      </section>
     `;
+
+    // Single Highest-Priority Issue Spotlight
+    let spotlightHtml = "";
+    if (topIssue) {
+      const meta = _plainDecisionMeta(topIssue);
+      const sev = topIssue.severity || "medium";
+      const sevClass = sev === "critical" ? "" : sev === "high" ? "sev-high" : "sev-medium";
+      const dataAttrs = [
+        `data-goto="${esc(meta.goto)}"`,
+        meta.subTab ? `data-subtab="${esc(meta.subTab)}"` : "",
+        meta.freshness ? `data-set-freshness="${esc(meta.freshness)}"` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      spotlightHtml = `
+        <section class="card priority-spotlight ${sevClass}">
+          <div>
+            <div class="spotlight-kicker">Highest Priority Right Now · ${esc(sev).toUpperCase()}</div>
+            <h2 class="spotlight-title">${esc(meta.title)}</h2>
+            <div class="spotlight-meta">
+              <strong>Observed:</strong> ${esc(topIssue.evidence || topIssue.business_impact)}<br />
+              <strong>Next step:</strong> ${esc(topIssue.recommended_action)}
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" ${dataAttrs}>${esc(meta.ctaLabel)}</button>
+        </section>
+      `;
+    } else {
+      spotlightHtml = `
+        <section class="card" style="border-left:4px solid var(--emerald);">
+          <div class="spotlight-kicker" style="color:#6ee7b7;">All Clear Right Now</div>
+          <h2 class="spotlight-title">No urgent building issues detected</h2>
+          <div class="spotlight-meta">All monitored simulated devices and rooms are within configured thresholds.</div>
+        </section>
+      `;
+    }
+
+    // Maximum 3 Meaningful KPIs
+    const feederPowerText = ov ? fmtKw(ov.energy.feeder_power_w) : "Unavailable";
+    const feederSub =
+      imp && imp.energy
+        ? `${fmtNum(imp.energy.total_feeder_energy_kwh, " kWh", 1)} used in last ${state.hours}h (simulated)`
+        : `Live main meter demand (last ${state.hours}h)`;
+
+    const wastePowerText =
+      imp && imp.waste_summary ? fmtKw(imp.waste_summary.total_avoidable_load_w) : "Unavailable";
+    const wasteSub =
+      imp && imp.waste_summary
+        ? `${imp.waste_summary.affected_rooms_count} vacant room(s) drawing load · Cost not estimated`
+        : "Detailed impact feed temporarily unavailable";
+
+    const silentText = fleet ? `${silentDevs} of ${totalDevs}` : "Unavailable";
+    const silentSub = fleet
+      ? `${staleDevs} stopped reporting · ${neverDevs} never connected${clockDevs ? ` · ${clockDevs} clock mismatch` : ""} (status unknown)`
+      : "Fleet feed temporarily unavailable";
+
+    const kpisHtml = `
+      <section class="kpi-3" aria-label="Key Building Indicators">
+        <article class="card kpi-card">
+          <div class="kpi-label">Current Power Demand</div>
+          <div class="kpi-value text-cyan">${esc(feederPowerText)}</div>
+          <div class="kpi-sub">${esc(feederSub)}</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">Energy Used in Empty Rooms</div>
+          <div class="kpi-value ${imp && imp.waste_summary && imp.waste_summary.total_avoidable_load_w > 0 ? "text-amber" : "text-emerald"}">${esc(wastePowerText)}</div>
+          <div class="kpi-sub">${esc(wasteSub)}</div>
+        </article>
+        <article class="card kpi-card">
+          <div class="kpi-label">Devices Not Reporting</div>
+          <div class="kpi-value ${silentDevs > 0 ? "text-rose" : "text-emerald"}">${esc(silentText)}</div>
+          <div class="kpi-sub">${esc(silentSub)}</div>
+        </article>
+      </section>
+    `;
+
+    // Maximum 3 Prioritized Next Actions
+    const topThree = activeItems.slice(0, 3);
+    const actionsHtml = `
+      <section class="card">
+        <div class="panel-header" style="margin-bottom:12px;">
+          <div>
+            <h2>Recommended Next Actions</h2>
+            <p class="panel-sub">Prioritized from live simulated sensor rules (no predictive failure claims)</p>
+          </div>
+          <button type="button" class="btn btn-secondary" data-goto="actions">See all actions →</button>
+        </div>
+        <div class="home-action-list">
+          ${
+            topThree.length
+              ? topThree
+                  .map((item) => {
+                    const meta = _plainDecisionMeta(item);
+                    const attrs = [
+                      `data-goto="${esc(meta.goto)}"`,
+                      meta.subTab ? `data-subtab="${esc(meta.subTab)}"` : "",
+                      meta.freshness ? `data-set-freshness="${esc(meta.freshness)}"` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
+                    return `
+                      <div class="home-action-row">
+                        <div class="home-action-main">
+                          <div class="home-action-title">${sevBadge(item.severity || "medium")} <span>${esc(meta.title)}</span></div>
+                          <div class="home-action-desc">${esc(item.recommended_action || item.business_impact)}</div>
+                        </div>
+                        <button type="button" class="btn btn-secondary" ${attrs}>${esc(meta.ctaLabel)}</button>
+                      </div>
+                    `;
+                  })
+                  .join("")
+              : `<div class="empty-state">No actions required right now — continue routine monitoring.</div>`
+          }
+        </div>
+      </section>
+    `;
+
+    // One Simple Trend Visualization (only when useful data exists)
+    let trendHtml = "";
+    if (tr && Array.isArray(tr.series) && tr.series.length >= 2) {
+      trendHtml = `
+        <section class="card">
+          <div class="panel-header" style="margin-bottom:8px;">
+            <div>
+              <h2>Campus Power Usage (Last ${state.hours}h)</h2>
+              <p class="panel-sub">Main building meters across selected scope</p>
+            </div>
+            <span class="badge badge-slate">Simulated Demo Trend</span>
+          </div>
+          <div class="chart-wrap">
+            ${renderSvgLineChart(
+              tr.series,
+              [{ key: "feeder_power_w", label: "Building Power (W)", color: "#38bdf8" }],
+              "Power (W)"
+            )}
+          </div>
+        </section>
+      `;
+    }
+
+    el.innerHTML = `${statusHtml}${spotlightHtml}${kpisHtml}${actionsHtml}${trendHtml}`;
   }
 
-  /* ---- 2. BUSINESS IMPACT CENTER ---- */
-  function renderImpact() {
-    const el = document.getElementById("view-impact");
+  /* ---- 2. BUSINESS IMPACT CENTER (Preserved under Actions) ---- */
+  function renderImpact(targetEl) {
+    const el = targetEl || document.getElementById("view-actions");
     const imp = state.data.impact;
     if (!imp) {
       el.innerHTML = `<div class="card empty-state">Loading business impact center…</div>`;
@@ -665,9 +761,9 @@
     `;
   }
 
-  /* ---- 4. ASSET HEALTH ---- */
-  function renderAssets() {
-    const el = document.getElementById("view-assets");
+  /* ---- 4. ASSET HEALTH (Preserved under Devices & Handover) ---- */
+  function renderAssets(targetEl) {
+    const el = targetEl || document.getElementById("devicesSubContent");
     const ov = state.data.overview;
     const imp = state.data.impact;
     const devs = state.data.devices;
@@ -810,9 +906,9 @@
     `;
   }
 
-  /* ---- 4b. COMMISSIONING READINESS (Phase 1 Feature 2) ---- */
-  function renderCommissioning() {
-    const el = document.getElementById("view-commissioning");
+  /* ---- 4b. COMMISSIONING READINESS (Preserved under Devices & Handover) ---- */
+  function renderCommissioning(targetEl) {
+    const el = targetEl || document.getElementById("devicesSubContent");
     const c = state.data.commissioning;
     if (!c) {
       el.innerHTML = `<div class="card empty-state">Loading commissioning readiness…</div>`;
@@ -963,9 +1059,9 @@
     `;
   }
 
-  /* ---- 5. BUILDING OPERATIONS ---- */
-  function renderOperations() {
-    const el = document.getElementById("view-operations");
+  /* ---- 5. BUILDING OPERATIONS (Preserved under Spaces & Comfort) ---- */
+  function renderOperations(targetEl) {
+    const el = targetEl || document.getElementById("spacesSubContent");
     const ov = state.data.overview;
     const devs = state.data.devices;
     if (!ov || !devs) {
@@ -1076,9 +1172,9 @@
     `;
   }
 
-  /* ---- 6. INDOOR ENVIRONMENT ---- */
-  function renderEnvironment() {
-    const el = document.getElementById("view-environment");
+  /* ---- 6. INDOOR ENVIRONMENT (Preserved under Spaces & Comfort) ---- */
+  function renderEnvironment(targetEl) {
+    const el = targetEl || document.getElementById("spacesSubContent");
     const imp = state.data.impact;
     const tr = state.data.trends;
     if (!imp) {
@@ -1178,9 +1274,9 @@
     `;
   }
 
-  /* ---- 7. OCCUPANCY INTELLIGENCE ---- */
-  function renderOccupancy() {
-    const el = document.getElementById("view-occupancy");
+  /* ---- 7. OCCUPANCY INTELLIGENCE (Preserved under Spaces & Comfort) ---- */
+  function renderOccupancy(targetEl) {
+    const el = targetEl || document.getElementById("spacesSubContent");
     const ov = state.data.overview;
     const imp = state.data.impact;
     const tr = state.data.trends;
@@ -1258,9 +1354,13 @@
     `;
   }
 
-  /* ---- 8. DATA QUALITY & RELIABILITY ---- */
-  function renderQuality() {
-    const el = document.getElementById("view-quality");
+  /* ---- 8. DATA QUALITY & RELIABILITY (Preserved under Engineering & Data) ---- */
+  function renderQuality(targetEl) {
+    const el =
+      targetEl ||
+      document.getElementById(
+        state.activeView === "eng-export" ? "view-eng-export" : "view-eng-trust"
+      );
     const imp = state.data.impact;
     const q = state.data.quarantine;
     if (!imp || !q) {
@@ -1411,9 +1511,13 @@
     `;
   }
 
-  /* ---- 9. AI ASSISTANT EXPERIENCE ---- */
-  function renderAi() {
-    const el = document.getElementById("view-ai");
+  /* ---- 9. AI ASSISTANT EXPERIENCE (Preserved under Ask NexusCore & Engineering) ---- */
+  function renderAi(targetEl) {
+    const el =
+      targetEl ||
+      document.getElementById(
+        state.activeView === "eng-contracts" ? "view-eng-contracts" : "view-ask"
+      );
     const cat = state.data.aiCatalog;
     if (!cat) {
       el.innerHTML = `<div class="card empty-state">Loading AI readiness catalog and tool contracts…</div>`;
@@ -1572,8 +1676,50 @@
     `;
   }
 
+  function renderSpacesWrapper() {
+    const root = document.getElementById("view-spaces");
+    root.innerHTML = `
+      <div class="subview-bar">
+        <div class="tab-group" role="tablist" aria-label="Spaces & Comfort Sub-Views">
+          <button type="button" class="tab-btn ${state.spacesSubTab === "operations" ? "active" : ""}" data-spaces-tab="operations">Room Matrix</button>
+          <button type="button" class="tab-btn ${state.spacesSubTab === "environment" ? "active" : ""}" data-spaces-tab="environment">Indoor Environment</button>
+          <button type="button" class="tab-btn ${state.spacesSubTab === "occupancy" ? "active" : ""}" data-spaces-tab="occupancy">Occupancy</button>
+        </div>
+      </div>
+      <div id="spacesSubContent" style="display:flex;flex-direction:column;gap:18px;"></div>
+    `;
+    const slot = document.getElementById("spacesSubContent");
+    if (state.spacesSubTab === "environment") renderEnvironment(slot);
+    else if (state.spacesSubTab === "occupancy") renderOccupancy(slot);
+    else renderOperations(slot);
+  }
+
+  function renderDevicesWrapper() {
+    const root = document.getElementById("view-devices");
+    root.innerHTML = `
+      <div class="subview-bar">
+        <div class="tab-group" role="tablist" aria-label="Devices & Handover Sub-Views">
+          <button type="button" class="tab-btn ${state.devicesSubTab === "assets" ? "active" : ""}" data-devices-tab="assets">Maintenance &amp; Fleet</button>
+          <button type="button" class="tab-btn ${state.devicesSubTab === "commissioning" ? "active" : ""}" data-devices-tab="commissioning">Commissioning Readiness</button>
+        </div>
+        <label class="filter-field" style="flex-direction:row;align-items:center;gap:8px;">
+          <span>Reporting SLA</span>
+          <select id="thresholdFilterInline" class="clean-select">
+            <option value="30" ${state.threshold === 30 ? "selected" : ""}>30s (POC default)</option>
+            <option value="60" ${state.threshold === 60 ? "selected" : ""}>60s</option>
+            <option value="120" ${state.threshold === 120 ? "selected" : ""}>120s</option>
+          </select>
+        </label>
+      </div>
+      <div id="devicesSubContent" style="display:flex;flex-direction:column;gap:18px;"></div>
+    `;
+    const slot = document.getElementById("devicesSubContent");
+    if (state.devicesSubTab === "commissioning") renderCommissioning(slot);
+    else renderAssets(slot);
+  }
+
   function renderActiveView() {
-    const meta = VIEW_META[state.activeView] || VIEW_META.overview;
+    const meta = VIEW_META[state.activeView] || VIEW_META.home;
     document.getElementById("viewTitle").textContent = meta.title;
     document.getElementById("viewSubtitle").textContent = meta.subtitle;
 
@@ -1584,33 +1730,34 @@
       panel.classList.toggle("active", panel.dataset.viewPanel === state.activeView);
     });
 
-    if (state.data.impact) {
-      const impactBadge = document.getElementById("navImpactCount");
-      impactBadge.textContent = String(state.data.impact.decisions.length);
+    const actionsBadge = document.getElementById("navActionsCount");
+    if (actionsBadge && state.data.impact) {
+      const cnt = (state.data.impact.decisions || []).length;
+      actionsBadge.textContent = String(cnt);
+      actionsBadge.classList.toggle("hidden", cnt === 0);
     }
-    if (state.data.overview) {
+    const warnBadge = document.getElementById("navAssetWarnCount");
+    if (warnBadge && state.data.overview) {
       const attn =
         state.data.overview.fleet.stale +
         state.data.overview.fleet.never_seen +
         state.data.overview.fleet.clock_anomaly;
-      const warnBadge = document.getElementById("navAssetWarnCount");
       warnBadge.textContent = String(attn);
       warnBadge.classList.toggle("hidden", attn === 0);
     }
 
     const renderers = {
-      overview: renderOverview,
-      impact: renderImpact,
+      home: renderHome,
+      actions: () => renderImpact(document.getElementById("view-actions")),
       energy: renderEnergy,
-      assets: renderAssets,
-      commissioning: renderCommissioning,
-      operations: renderOperations,
-      environment: renderEnvironment,
-      occupancy: renderOccupancy,
-      quality: renderQuality,
-      ai: renderAi,
+      spaces: renderSpacesWrapper,
+      devices: renderDevicesWrapper,
+      ask: () => renderAi(document.getElementById("view-ask")),
+      "eng-trust": () => renderQuality(document.getElementById("view-eng-trust")),
+      "eng-export": () => renderQuality(document.getElementById("view-eng-export")),
+      "eng-contracts": () => renderAi(document.getElementById("view-eng-contracts")),
     };
-    (renderers[state.activeView] || renderOverview)();
+    (renderers[state.activeView] || renderHome)();
   }
 
   function syncBuildingOptions(overview) {
@@ -1638,7 +1785,7 @@
   async function loadAiPreview(questionId) {
     state.selectedQuestionId = questionId;
     state.aiLoading = true;
-    if (state.activeView === "ai") renderAi();
+    if (state.activeView === "ask" || state.activeView === "eng-contracts") renderActiveView();
     try {
       const qs = new URLSearchParams({
         question_id: questionId,
@@ -1647,11 +1794,12 @@
       });
       if (state.buildingId) qs.set("building_id", state.buildingId);
       state.aiPreview = await fetchJson(`/api/demo/ai-preview?${qs.toString()}`);
+      showError("");
     } catch (err) {
-      showError(`AI tool preview failed: ${err.message}`);
+      showError(`Question preview temporarily unavailable (${err.message}).`);
     } finally {
       state.aiLoading = false;
-      if (state.activeView === "ai") renderAi();
+      if (state.activeView === "ask" || state.activeView === "eng-contracts") renderActiveView();
     }
   }
 
@@ -1667,53 +1815,73 @@
   }
 
   async function refreshAll() {
-    try {
-      const common = new URLSearchParams({
-        hours: String(state.hours),
-        freshness_threshold: String(state.threshold),
-      });
-      if (state.buildingId) common.set("building_id", state.buildingId);
+    const common = new URLSearchParams({
+      hours: String(state.hours),
+      freshness_threshold: String(state.threshold),
+    });
+    if (state.buildingId) common.set("building_id", state.buildingId);
 
-      const devQs = new URLSearchParams({
-        freshness_threshold: String(state.threshold),
-      });
-      if (state.buildingId) devQs.set("building_id", state.buildingId);
+    const devQs = new URLSearchParams({
+      freshness_threshold: String(state.threshold),
+    });
+    if (state.buildingId) devQs.set("building_id", state.buildingId);
 
-      const requests = [
-        fetchJson(`/api/demo/overview?${common.toString()}`),
-        fetchJson(`/api/demo/business-impact?${common.toString()}`),
-        fetchJson(`/api/demo/trends?${common.toString()}&bucket_minutes=5`),
-        fetchJson(`/api/demo/devices?${devQs.toString()}`),
-        fetchJson(`/api/demo/quarantine?hours=24&limit=25`),
-        fetchJson(`/api/demo/commissioning?${devQs.toString()}`),
-      ];
-      if (!state.data.aiCatalog) {
-        requests.push(fetchJson("/api/demo/ai-catalog"));
+    const jobs = [
+      ["overview", `/api/demo/overview?${common.toString()}`],
+      ["impact", `/api/demo/business-impact?${common.toString()}`],
+      ["trends", `/api/demo/trends?${common.toString()}&bucket_minutes=5`],
+      ["devices", `/api/demo/devices?${devQs.toString()}`],
+      ["quarantine", `/api/demo/quarantine?hours=24&limit=25`],
+      ["commissioning", `/api/demo/commissioning?${devQs.toString()}`],
+    ];
+    if (!state.data.aiCatalog) {
+      jobs.push(["aiCatalog", "/api/demo/ai-catalog"]);
+    }
+
+    const settled = await Promise.allSettled(jobs.map(([, url]) => fetchJson(url)));
+    const failedNames = [];
+    let succeededCount = 0;
+
+    settled.forEach((res, idx) => {
+      const key = jobs[idx][0];
+      if (res.status === "fulfilled") {
+        state.data[key] = res.value;
+        succeededCount += 1;
+      } else {
+        failedNames.push(key);
       }
+    });
 
-      const results = await Promise.all(requests);
-      state.data.overview = results[0];
-      state.data.impact = results[1];
-      state.data.trends = results[2];
-      state.data.devices = results[3];
-      state.data.quarantine = results[4];
-      state.data.commissioning = results[5];
-      if (results[6]) {
-        state.data.aiCatalog = results[6];
-      }
-
+    if (state.data.overview) {
       syncBuildingOptions(state.data.overview);
-      document.getElementById("lastUpdated").textContent = fmtTimeShort(
-        state.data.overview.generated_at
-      );
-      showError("");
-      renderActiveView();
+    }
 
-      if (state.activeView === "ai" && !state.aiPreview && !state.aiLoading) {
-        loadAiPreview(state.selectedQuestionId);
-      }
-    } catch (err) {
-      showError(`Unable to refresh simulated telemetry: ${err.message}`);
+    if (succeededCount > 0) {
+      const tsSource =
+        (state.data.overview && state.data.overview.generated_at) ||
+        (state.data.impact && state.data.impact.generated_at) ||
+        new Date().toISOString();
+      document.getElementById("lastUpdated").textContent = `Updated ${fmtTimeShort(tsSource)}`;
+    }
+
+    if (failedNames.length === 0) {
+      showError("");
+    } else if (succeededCount > 0) {
+      showError(
+        `Some live feeds are temporarily unavailable (${failedNames.join(", ")}). Showing available data; retrying automatically.`
+      );
+    } else {
+      showError("Unable to reach simulated demo APIs. Retrying automatically.");
+    }
+
+    renderActiveView();
+
+    if (
+      (state.activeView === "ask" || state.activeView === "eng-contracts") &&
+      !state.aiPreview &&
+      !state.aiLoading
+    ) {
+      loadAiPreview(state.selectedQuestionId);
     }
   }
 
@@ -1722,12 +1890,25 @@
     document.getElementById("sidebarBackdrop").classList.add("hidden");
   }
 
-  function setActiveView(viewId) {
+  function setActiveView(viewId, opts = {}) {
     if (!VIEW_META[viewId]) return;
+    if (viewId === "spaces" && opts.subTab) {
+      state.spacesSubTab = opts.subTab;
+    }
+    if (viewId === "devices" && opts.subTab) {
+      state.devicesSubTab = opts.subTab;
+    }
+    if (opts.freshness !== undefined) {
+      state.assetFreshness = opts.freshness;
+    }
     state.activeView = viewId;
     closeMobileNav();
     renderActiveView();
-    if (viewId === "ai" && !state.aiPreview && !state.aiLoading) {
+    if (
+      (viewId === "ask" || viewId === "eng-contracts") &&
+      !state.aiPreview &&
+      !state.aiLoading
+    ) {
       loadAiPreview(state.selectedQuestionId);
     }
   }
@@ -2006,6 +2187,13 @@
       }
     });
 
+    document.getElementById("engToggleBtn").addEventListener("click", () => {
+      const links = document.getElementById("engLinks");
+      const hidden = links.classList.toggle("hidden");
+      document.getElementById("engArrow").textContent = hidden ? "▸" : "▾";
+      document.getElementById("engToggleBtn").setAttribute("aria-expanded", String(!hidden));
+    });
+
     document.getElementById("buildingFilter").addEventListener("change", (e) => {
       state.buildingId = e.target.value;
       state.aiPreview = null;
@@ -2016,25 +2204,10 @@
       state.aiPreview = null;
       refreshAll();
     });
-    document.getElementById("thresholdFilter").addEventListener("change", (e) => {
-      state.threshold = Number(e.target.value) || 30;
-      state.aiPreview = null;
-      refreshAll();
-    });
 
     document.getElementById("refreshBtn").addEventListener("click", () => {
-      if (state.activeView === "ai") state.aiPreview = null;
+      if (state.activeView === "ask" || state.activeView === "eng-contracts") state.aiPreview = null;
       refreshAll();
-    });
-
-    document.getElementById("toggleAutoBtn").addEventListener("click", () => {
-      state.autoRefresh = !state.autoRefresh;
-      document.getElementById("toggleAutoBtn").textContent = state.autoRefresh
-        ? "Pause Live"
-        : "Resume Live";
-      document.getElementById("livePill").classList.toggle("paused", !state.autoRefresh);
-      document.getElementById("liveText").textContent = state.autoRefresh ? "Live 5s" : "Paused";
-      scheduleAutoRefresh();
     });
 
     // Delegated click & input handlers inside view container
@@ -2047,13 +2220,22 @@
       }
       const gotoBtn = e.target.closest("[data-goto]");
       if (gotoBtn) {
-        setActiveView(gotoBtn.dataset.goto);
+        setActiveView(gotoBtn.dataset.goto, {
+          subTab: gotoBtn.dataset.subtab,
+          freshness: gotoBtn.dataset.setFreshness,
+        });
         return;
       }
-      const metricBtn = e.target.closest("[data-metric]");
-      if (metricBtn) {
-        state.overviewTrendMetric = metricBtn.dataset.metric;
-        renderOverview();
+      const spacesTab = e.target.closest("[data-spaces-tab]");
+      if (spacesTab) {
+        state.spacesSubTab = spacesTab.dataset.spacesTab;
+        renderSpacesWrapper();
+        return;
+      }
+      const devicesTab = e.target.closest("[data-devices-tab]");
+      if (devicesTab) {
+        state.devicesSubTab = devicesTab.dataset.devicesTab;
+        renderDevicesWrapper();
         return;
       }
       const impactBtn = e.target.closest("[data-impact-cat]");
@@ -2128,6 +2310,11 @@
       else if (e.target.id === "exportHoursSel") state.exportHours = Number(e.target.value) || 24;
       else if (e.target.id === "exportLimitSel") state.exportLimit = Number(e.target.value) || 500;
       else if (e.target.id === "exportDeviceTypeSel") state.exportDeviceType = e.target.value;
+      else if (e.target.id === "thresholdFilterInline") {
+        state.threshold = Number(e.target.value) || 30;
+        state.aiPreview = null;
+        refreshAll();
+      }
     });
 
     container.addEventListener("input", (e) => {

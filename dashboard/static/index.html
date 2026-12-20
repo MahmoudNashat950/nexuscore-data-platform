@@ -3,16 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>NexusCore — Smart Building Business Intelligence (Simulated Demo)</title>
+  <title>NexusCore — Smart Building Operations (Simulated Demo)</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <!-- Persistent Simulated Data Disclaimer -->
+  <!-- Concise Persistent Simulated Data Disclaimer -->
   <div class="disclaimer-banner" role="alert">
     <span class="badge badge-amber">SIMULATED DEMO DATA</span>
     <span class="disclaimer-copy">
-      NexusCore POC topology (Main Campus · Building A &amp; B) backed by an isolated disposable TimescaleDB instance.
-      No live Software Backend, physical hardware, financial tariff model, or live AI inference is connected.
+      Sample campus data (Building A &amp; B) backed by an isolated demo database · No live building hardware, utility tariffs, or AI model connected.
     </span>
   </div>
 
@@ -20,76 +19,65 @@
     <!-- Mobile Sidebar Backdrop -->
     <div class="sidebar-backdrop hidden" id="sidebarBackdrop"></div>
 
-    <!-- Left Product Navigation Rail -->
+    <!-- Simplified Product Navigation Rail -->
     <aside class="sidebar" id="sidebar" aria-label="Product Navigation">
       <div class="sidebar-brand">
         <div class="brand-mark" aria-hidden="true">NC</div>
         <div>
-          <div class="brand-title">NexusCore BI</div>
-          <div class="brand-sub">Building Intelligence</div>
+          <div class="brand-title">NexusCore</div>
+          <div class="brand-sub">Main Campus (Demo)</div>
         </div>
-        <button type="button" class="icon-btn mobile-only" id="closeNavBtn" aria-label="Close navigation">✕</button>
+        <button type="button" class="icon-btn mobile-only" id="closeNavBtn" aria-label="Close navigation" style="margin-left:auto;">✕</button>
       </div>
 
-      <nav class="nav-scroll">
-        <div class="nav-group-label">Executive &amp; Impact</div>
-        <button type="button" class="nav-item active" data-view="overview">
+      <nav class="nav-scroll" aria-label="Primary Destinations">
+        <button type="button" class="nav-item active" data-view="home">
           <span class="nav-icon" aria-hidden="true">◈</span>
-          <span class="nav-label">Executive Overview</span>
+          <span class="nav-label">Home</span>
         </button>
-        <button type="button" class="nav-item" data-view="impact">
+        <button type="button" class="nav-item" data-view="actions">
           <span class="nav-icon" aria-hidden="true">⚡</span>
-          <span class="nav-label">Business Impact Center</span>
-          <span class="nav-pill" id="navImpactCount">—</span>
+          <span class="nav-label">Actions</span>
+          <span class="nav-pill hidden" id="navActionsCount">0</span>
         </button>
-
-        <div class="nav-group-label">Building Intelligence</div>
         <button type="button" class="nav-item" data-view="energy">
           <span class="nav-icon" aria-hidden="true">∿</span>
-          <span class="nav-label">Energy Intelligence</span>
+          <span class="nav-label">Energy</span>
         </button>
-        <button type="button" class="nav-item" data-view="assets">
+        <button type="button" class="nav-item" data-view="spaces">
+          <span class="nav-icon" aria-hidden="true">▦</span>
+          <span class="nav-label">Spaces &amp; Comfort</span>
+        </button>
+        <button type="button" class="nav-item" data-view="devices">
           <span class="nav-icon" aria-hidden="true">◉</span>
-          <span class="nav-label">Asset Health</span>
+          <span class="nav-label">Devices &amp; Handover</span>
           <span class="nav-pill warn hidden" id="navAssetWarnCount">0</span>
         </button>
-        <button type="button" class="nav-item" data-view="commissioning">
-          <span class="nav-icon" aria-hidden="true">☑</span>
-          <span class="nav-label">Commissioning Readiness</span>
-        </button>
-        <button type="button" class="nav-item" data-view="operations">
-          <span class="nav-icon" aria-hidden="true">▦</span>
-          <span class="nav-label">Building Operations</span>
-        </button>
-        <button type="button" class="nav-item" data-view="environment">
-          <span class="nav-icon" aria-hidden="true">◎</span>
-          <span class="nav-label">Indoor Environment</span>
-        </button>
-        <button type="button" class="nav-item" data-view="occupancy">
-          <span class="nav-icon" aria-hidden="true">◫</span>
-          <span class="nav-label">Occupancy Intelligence</span>
-        </button>
-
-        <div class="nav-group-label">Trust &amp; AI Readiness</div>
-        <button type="button" class="nav-item" data-view="quality">
-          <span class="nav-icon" aria-hidden="true">✓</span>
-          <span class="nav-label">Data Quality &amp; Reliability</span>
-        </button>
-        <button type="button" class="nav-item" data-view="ai">
+        <button type="button" class="nav-item" data-view="ask">
           <span class="nav-icon" aria-hidden="true">✦</span>
-          <span class="nav-label">AI Assistant Experience</span>
-          <span class="nav-pill violet">Preview</span>
+          <span class="nav-label">Ask NexusCore</span>
         </button>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="sidebar-meta-row">
-          <span class="muted">SQL Mode</span>
-          <span class="badge badge-slate">READ ONLY</span>
-        </div>
-        <div class="sidebar-meta-row">
-          <span class="muted">AI Governance</span>
-          <span class="badge badge-violet">DEC-AI Pending</span>
+      <!-- Secondary Expandable Engineering & Data Section -->
+      <div class="eng-section">
+        <button type="button" class="eng-toggle" id="engToggleBtn" aria-expanded="true" aria-controls="engLinks">
+          <span>Engineering &amp; Data</span>
+          <span id="engArrow" aria-hidden="true">▾</span>
+        </button>
+        <div class="eng-links" id="engLinks">
+          <button type="button" class="nav-item" data-view="eng-trust">
+            <span class="nav-icon" aria-hidden="true">✓</span>
+            <span class="nav-label">Pipeline &amp; Data Trust</span>
+          </button>
+          <button type="button" class="nav-item" data-view="eng-export">
+            <span class="nav-icon" aria-hidden="true">⇩</span>
+            <span class="nav-label">Data Export</span>
+          </button>
+          <button type="button" class="nav-item" data-view="eng-contracts">
+            <span class="nav-icon" aria-hidden="true">⌘</span>
+            <span class="nav-label">System &amp; AI Contracts</span>
+          </button>
         </div>
       </div>
     </aside>
@@ -100,100 +88,56 @@
         <div class="header-left">
           <button type="button" class="icon-btn mobile-only" id="openNavBtn" aria-label="Open navigation">☰</button>
           <div>
-            <h1 id="viewTitle">Executive Overview</h1>
+            <h1 id="viewTitle">Home</h1>
             <p class="view-subtitle" id="viewSubtitle">
-              Campus operational readiness, priority business decisions, and verified telemetry posture
+              Building operating status, top priority issue, and recommended next actions
             </p>
           </div>
         </div>
-        <div class="header-right">
-          <div class="live-pill" id="livePill">
+        <div class="header-controls" aria-label="Scope and Refresh Controls">
+          <select id="buildingFilter" class="clean-select" aria-label="Building Scope">
+            <option value="">All Buildings (Main Campus)</option>
+          </select>
+          <select id="hoursFilter" class="clean-select" aria-label="Time Window">
+            <option value="1">Last 1 hour</option>
+            <option value="2" selected>Last 2 hours</option>
+            <option value="6">Last 6 hours</option>
+            <option value="24">Last 24 hours</option>
+          </select>
+          <span class="updated-chip" id="updatedChip" title="Last successful update (UTC)">
             <span class="pulse-dot" id="pulseDot"></span>
-            <span id="liveText">Live 5s</span>
-          </div>
-          <div class="timestamp-box">
-            <span class="muted">Updated (UTC)</span>
-            <strong id="lastUpdated">—</strong>
-          </div>
+            <span id="lastUpdated">Updating…</span>
+          </span>
+          <button type="button" class="btn btn-secondary" id="refreshBtn">Refresh</button>
         </div>
       </header>
-
-      <!-- Global Scope & Filter Bar -->
-      <section class="scope-bar" aria-label="Global Scope Controls">
-        <div class="scope-fields">
-          <label class="filter-field">
-            <span>Building Scope</span>
-            <select id="buildingFilter">
-              <option value="">All Buildings (Main Campus)</option>
-            </select>
-          </label>
-          <label class="filter-field">
-            <span>Analysis Window</span>
-            <select id="hoursFilter">
-              <option value="1">Last 1 hour</option>
-              <option value="2" selected>Last 2 hours</option>
-              <option value="6">Last 6 hours</option>
-              <option value="24">Last 24 hours</option>
-            </select>
-          </label>
-          <label class="filter-field">
-            <span>Freshness SLA</span>
-            <select id="thresholdFilter">
-              <option value="30" selected>30s (POC default)</option>
-              <option value="60">60s</option>
-              <option value="120">120s</option>
-            </select>
-          </label>
-        </div>
-        <div class="scope-actions">
-          <button type="button" class="btn btn-secondary" id="toggleAutoBtn">Pause Live</button>
-          <button type="button" class="btn btn-primary" id="refreshBtn">Refresh</button>
-        </div>
-      </section>
 
       <div class="error-banner hidden" id="errorBanner" role="status"></div>
 
       <!-- Active View Container -->
       <main class="view-container" id="viewContainer">
-        <!-- 1. EXECUTIVE OVERVIEW -->
-        <section class="view-panel active" id="view-overview" data-view-panel="overview"></section>
-
-        <!-- 2. BUSINESS IMPACT CENTER -->
-        <section class="view-panel" id="view-impact" data-view-panel="impact"></section>
-
-        <!-- 3. ENERGY INTELLIGENCE -->
+        <!-- Primary Destinations -->
+        <section class="view-panel active home-canvas" id="view-home" data-view-panel="home"></section>
+        <section class="view-panel" id="view-actions" data-view-panel="actions"></section>
         <section class="view-panel" id="view-energy" data-view-panel="energy"></section>
+        <section class="view-panel" id="view-spaces" data-view-panel="spaces"></section>
+        <section class="view-panel" id="view-devices" data-view-panel="devices"></section>
+        <section class="view-panel" id="view-ask" data-view-panel="ask"></section>
 
-        <!-- 4. ASSET HEALTH -->
-        <section class="view-panel" id="view-assets" data-view-panel="assets"></section>
-
-        <!-- 4b. COMMISSIONING READINESS (Phase 1 Feature 2) -->
-        <section class="view-panel" id="view-commissioning" data-view-panel="commissioning"></section>
-
-        <!-- 5. BUILDING OPERATIONS -->
-        <section class="view-panel" id="view-operations" data-view-panel="operations"></section>
-
-        <!-- 6. INDOOR ENVIRONMENT -->
-        <section class="view-panel" id="view-environment" data-view-panel="environment"></section>
-
-        <!-- 7. OCCUPANCY INTELLIGENCE -->
-        <section class="view-panel" id="view-occupancy" data-view-panel="occupancy"></section>
-
-        <!-- 8. DATA QUALITY & RELIABILITY -->
-        <section class="view-panel" id="view-quality" data-view-panel="quality"></section>
-
-        <!-- 9. AI ASSISTANT EXPERIENCE -->
-        <section class="view-panel" id="view-ai" data-view-panel="ai"></section>
+        <!-- Secondary Engineering & Data Destinations -->
+        <section class="view-panel" id="view-eng-trust" data-view-panel="eng-trust"></section>
+        <section class="view-panel" id="view-eng-export" data-view-panel="eng-export"></section>
+        <section class="view-panel" id="view-eng-contracts" data-view-panel="eng-contracts"></section>
       </main>
 
       <footer class="footer">
-        <span>NexusCore Data Engineering · Business Intelligence Experience (Simulated Demo)</span>
-        <span>Read-only SQL (SET TRANSACTION READ ONLY) · Zero financial/predictive fabrication · No Software Backend writes</span>
+        <span>NexusCore · Simulated Campus Demo</span>
+        <span>Read-only demo data · No hardware control, tariff pricing, or predictive failure claims</span>
       </footer>
     </div>
   </div>
 
-  <!-- Slide-Over Device Troubleshooting Drawer (Feature 1) -->
+  <!-- Slide-Over Device Troubleshooting Drawer (Preserved Phase 1 Feature 1) -->
   <div class="drawer-backdrop hidden" id="deviceDrawerBackdrop"></div>
   <aside class="device-drawer hidden" id="deviceDrawer" aria-label="Device Troubleshooting Drawer" role="dialog" aria-modal="true">
     <div class="drawer-header">
