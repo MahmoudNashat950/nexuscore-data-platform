@@ -53,6 +53,13 @@ def test_serves_static_index_and_blocks_traversal():
 
 def test_api_endpoints_return_json_and_validate_params():
     sample = {"ok": True, "provenance": queries.DEMO_PROVENANCE}
+    sample_export = {
+        "body": json.dumps(sample).encode("utf-8"),
+        "content_type": "application/json; charset=utf-8",
+        "filename": "nexuscore_simulated_telemetry_export.json",
+        "returned_rows": 1,
+        "truncated": False,
+    }
     with (
         patch.object(queries, "fetch_overview", return_value=sample),
         patch.object(queries, "fetch_trends", return_value=sample),
@@ -63,6 +70,7 @@ def test_api_endpoints_return_json_and_validate_params():
         patch.object(ai_readiness, "execute_catalog_preview", return_value=sample),
         patch.object(ops_center, "fetch_device_troubleshooting", return_value=sample),
         patch.object(ops_center, "fetch_commissioning_readiness", return_value=sample),
+        patch.object(ops_center, "export_bounded_telemetry", return_value=sample_export),
         _running_server() as base,
     ):
         for ep in (
@@ -77,6 +85,7 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/ai-preview?question_id=exec-readiness-posture&hours=2",
             "/api/demo/device-detail?device_id=00000000-0000-4000-8000-000000000001&hours=24",
             "/api/demo/commissioning?freshness_threshold=30",
+            "/api/demo/export?format=json&hours=24&limit=100",
         ):
             with urllib.request.urlopen(f"{base}{ep}", timeout=5) as res:
                 assert res.status == 200
@@ -97,6 +106,9 @@ def test_api_endpoints_return_json_and_validate_params():
             "/api/demo/ai-preview",
             "/api/demo/device-detail",
             "/api/demo/device-detail?device_id=not-a-uuid",
+            "/api/demo/export?format=xlsx",
+            "/api/demo/export?hours=9999",
+            "/api/demo/export?limit=9999",
         ):
             with pytest.raises(urllib.error.HTTPError) as exc:
                 urllib.request.urlopen(f"{base}{bad}", timeout=5)

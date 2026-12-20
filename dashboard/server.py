@@ -10,7 +10,7 @@ import mimetypes
 import os
 import signal
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -140,6 +140,7 @@ def make_handler(
             content_type: str,
             *,
             cache_control: str = "no-store",
+            extra_headers: dict[str, str] | None = None,
             head_only: bool = False,
         ) -> None:
             self.send_response(status)
@@ -148,6 +149,9 @@ def make_handler(
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
             self.end_headers()
             if not head_only:
                 self.wfile.write(body)
@@ -379,6 +383,47 @@ def make_handler(
                             freshness_threshold_seconds=threshold,
                         )
                     self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+                    return
+
+                if path == "/api/demo/export":
+                    raw_fmt = (params.get("format", ["csv"])[0] or "csv").strip().lower()
+                    if raw_fmt not in ("csv", "json"):
+                        raise BadRequestError("'format' must be 'csv' or 'json'")
+                    hours = _parse_int_param(
+                        params, "hours", 2, 1, ops_center.MAX_EXPORT_WINDOW_DAYS * 24
+                    )
+                    limit = _parse_int_param(
+                        params, "limit", 500, 1, ops_center.MAX_EXPORT_ROWS
+                    )
+                    building_id = _parse_optional_uuid(params, "building_id")
+                    device_id = _parse_optional_uuid(params, "device_id")
+                    device_type = _parse_optional_device_type(params)
+                    end_time = datetime.now(UTC)
+                    start_time = end_time - timedelta(hours=hours)
+                    with db_pool.connection() as conn:
+                        exported = ops_center.export_bounded_telemetry(
+                            conn,
+                            tenant_id=tenant_id,
+                            start_time=start_time,
+                            end_time=end_time,
+                            fmt=raw_fmt,
+                            building_id=building_id,
+                            device_id=device_id,
+                            device_type=device_type,
+                            limit=limit,
+                        )
+                    self._send_bytes(
+                        HTTPStatus.OK,
+                        exported["body"],
+                        exported["content_type"],
+                        cache_control="no-store",
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="{exported["filename"]}"',
+                            "X-NexusCore-Row-Count": str(exported["returned_rows"]),
+                            "X-NexusCore-Truncated": str(exported["truncated"]).lower(),
+                        },
+                        head_only=head_only,
+                    )
                     return
 
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"}, head_only=head_only)

@@ -56,6 +56,11 @@
     assetFreshness: "",
     assetSearch: "",
     commissioningFilter: "all",
+    exportFormat: "csv",
+    exportHours: 24,
+    exportLimit: 500,
+    exportDeviceType: "",
+    exportPreviewMsg: "",
     impactCategory: "",
     selectedRoomId: "",
     aiCategory: "",
@@ -1348,6 +1353,61 @@
           </div>
         </article>
       </div>
+
+      <article class="card">
+        <div class="panel-header">
+          <div>
+            <h2>Bounded Data Workspace Export (Read-Only)</h2>
+            <p class="panel-sub">Safe historical telemetry export via query_historical_readings · Max 90-day window · Max 5,000 rows</p>
+          </div>
+          <span class="badge badge-cyan">CSV / JSON · Simulated Demo Data</span>
+        </div>
+        <div class="scope-fields" style="margin-bottom:12px;">
+          <label class="filter-field">
+            <span>Format</span>
+            <select id="exportFormatSel">
+              <option value="csv" ${state.exportFormat === "csv" ? "selected" : ""}>CSV (UTF-8)</option>
+              <option value="json" ${state.exportFormat === "json" ? "selected" : ""}>JSON (Structured)</option>
+            </select>
+          </label>
+          <label class="filter-field">
+            <span>Export Window (Max 90d)</span>
+            <select id="exportHoursSel">
+              <option value="2" ${state.exportHours === 2 ? "selected" : ""}>Last 2 hours</option>
+              <option value="24" ${state.exportHours === 24 ? "selected" : ""}>Last 24 hours</option>
+              <option value="168" ${state.exportHours === 168 ? "selected" : ""}>Last 7 days</option>
+              <option value="720" ${state.exportHours === 720 ? "selected" : ""}>Last 30 days</option>
+              <option value="2160" ${state.exportHours === 2160 ? "selected" : ""}>Last 90 days (Max)</option>
+            </select>
+          </label>
+          <label class="filter-field">
+            <span>Row Limit (Max 5,000)</span>
+            <select id="exportLimitSel">
+              <option value="250" ${state.exportLimit === 250 ? "selected" : ""}>250 rows</option>
+              <option value="500" ${state.exportLimit === 500 ? "selected" : ""}>500 rows</option>
+              <option value="1000" ${state.exportLimit === 1000 ? "selected" : ""}>1,000 rows</option>
+              <option value="5000" ${state.exportLimit === 5000 ? "selected" : ""}>5,000 rows (Max)</option>
+            </select>
+          </label>
+          <label class="filter-field">
+            <span>Device Type</span>
+            <select id="exportDeviceTypeSel">
+              <option value="" ${state.exportDeviceType === "" ? "selected" : ""}>All Device Types</option>
+              <option value="energy_meter" ${state.exportDeviceType === "energy_meter" ? "selected" : ""}>energy_meter</option>
+              <option value="environmental_sensor" ${state.exportDeviceType === "environmental_sensor" ? "selected" : ""}>environmental_sensor</option>
+              <option value="hvac" ${state.exportDeviceType === "hvac" ? "selected" : ""}>hvac</option>
+              <option value="occupancy_sensor" ${state.exportDeviceType === "occupancy_sensor" ? "selected" : ""}>occupancy_sensor</option>
+              <option value="smart_lighting" ${state.exportDeviceType === "smart_lighting" ? "selected" : ""}>smart_lighting</option>
+            </select>
+          </label>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn btn-primary" data-export-action="download">Download Bounded Export</button>
+          <button type="button" class="btn btn-secondary" data-export-action="preview">Verify Export Bounds (JSON)</button>
+          <span class="muted" style="font-size:12px;">Respects global Building Scope · Excludes quarantine rows</span>
+        </div>
+        ${state.exportPreviewMsg ? `<div class="callout" style="margin-top:12px;">${esc(state.exportPreviewMsg)}</div>` : ""}
+      </article>
     `;
   }
 
@@ -2014,6 +2074,36 @@
         renderCommissioning();
         return;
       }
+      const expBtn = e.target.closest("[data-export-action]");
+      if (expBtn) {
+        const qs = new URLSearchParams({
+          format: expBtn.dataset.exportAction === "preview" ? "json" : state.exportFormat,
+          hours: String(state.exportHours),
+          limit: String(state.exportLimit),
+        });
+        if (state.buildingId) qs.set("building_id", state.buildingId);
+        if (state.exportDeviceType) qs.set("device_type", state.exportDeviceType);
+        const url = `/api/demo/export?${qs.toString()}`;
+        if (expBtn.dataset.exportAction === "download") {
+          window.location.assign(url);
+          state.exportPreviewMsg = `Triggered bounded ${state.exportFormat.toUpperCase()} download (window=${state.exportHours}h, limit=${state.exportLimit}).`;
+          renderQuality();
+        } else {
+          state.exportPreviewMsg = "Verifying bounded read-only export…";
+          renderQuality();
+          fetchJson(url)
+            .then((data) => {
+              const b = data.export_bounds || {};
+              state.exportPreviewMsg = `Verified read-only export: returned ${b.returned_rows} row(s) (limit=${b.row_limit}, truncated=${b.truncated}, max_window=${b.max_window_days}d, mode=${(data.provenance || {}).mode}).`;
+              renderQuality();
+            })
+            .catch((err) => {
+              state.exportPreviewMsg = `Export verification failed: ${err.message}`;
+              renderQuality();
+            });
+        }
+        return;
+      }
       const roomBtn = e.target.closest("[data-room-id]");
       if (roomBtn) {
         state.selectedRoomId = roomBtn.dataset.roomId;
@@ -2030,6 +2120,14 @@
       if (qBtn) {
         loadAiPreview(qBtn.dataset.questionId);
       }
+    });
+
+    container.addEventListener("change", (e) => {
+      if (!e.target) return;
+      if (e.target.id === "exportFormatSel") state.exportFormat = e.target.value;
+      else if (e.target.id === "exportHoursSel") state.exportHours = Number(e.target.value) || 24;
+      else if (e.target.id === "exportLimitSel") state.exportLimit = Number(e.target.value) || 500;
+      else if (e.target.id === "exportDeviceTypeSel") state.exportDeviceType = e.target.value;
     });
 
     container.addEventListener("input", (e) => {

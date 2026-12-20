@@ -8,6 +8,9 @@ hardware fault or predictive failure claims are fabricated.
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,9 +22,12 @@ from analytics.domain_metrics import detect_downtime_gaps
 from analytics.readings import (
     DEFAULT_FRESHNESS_SECONDS,
     DEFAULT_STATEMENT_TIMEOUT_MS,
+    MAX_LIMIT,
+    MAX_WINDOW,
     MEASUREMENT_UNITS,
     FreshnessStatus,
     classify_freshness,
+    query_historical_readings,
     query_latest_readings,
 )
 from dashboard import queries
@@ -32,6 +38,8 @@ MAX_DEVICE_HISTORY_ROWS = 2000
 MAX_TREND_POINTS = 96
 MAX_RECENT_READINGS = 15
 MAX_DEVICE_QUARANTINE_ROWS = 15
+MAX_EXPORT_ROWS = 5000
+MAX_EXPORT_WINDOW_DAYS = 90
 
 PRIMARY_METRIC_BY_TYPE: dict[str, tuple[str, str]] = {
     "energy_meter": ("power", "W"),
@@ -660,4 +668,158 @@ def fetch_commissioning_readiness(
         "floors": floors_out,
         "rooms": rooms_out,
         "provenance": queries.DEMO_PROVENANCE,
+    }
+
+
+def _safe_csv_cell(value: str) -> str:
+    if value and value[0] in ("=", "+", "-", "@"):
+        return f"'{value}"
+    return value
+
+
+def export_bounded_telemetry(
+    conn: psycopg.Connection,
+    *,
+    tenant_id: UUID,
+    start_time: datetime,
+    end_time: datetime,
+    fmt: str = "csv",
+    building_id: UUID | None = None,
+    device_id: UUID | None = None,
+    device_type: str | None = None,
+    limit: int = 1000,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+) -> dict[str, Any]:
+    """Export bounded, tenant-scoped historical telemetry in CSV or JSON (max 90d, max 5000 rows)."""
+    export_fmt = fmt.strip().lower()
+    if export_fmt not in ("csv", "json"):
+        raise ValueError("format must be 'csv' or 'json'")
+    row_limit = queries._require_positive_int("limit", limit, MAX_EXPORT_ROWS)
+
+    if start_time.tzinfo is None or start_time.utcoffset() is None:
+        raise ValueError("start_time must be timezone-aware")
+    if end_time.tzinfo is None or end_time.utcoffset() is None:
+        raise ValueError("end_time must be timezone-aware")
+    start_utc = start_time.astimezone(UTC)
+    end_utc = end_time.astimezone(UTC)
+    if start_utc >= end_utc:
+        raise ValueError("start_time must be strictly before end_time")
+    if end_utc - start_utc > MAX_WINDOW:
+        raise ValueError(f"Export window cannot exceed {MAX_EXPORT_WINDOW_DAYS} days")
+
+    collected = []
+    cursor: str | None = None
+    truncated = False
+    while len(collected) < row_limit:
+        remaining = row_limit - len(collected)
+        page_size = min(MAX_LIMIT, remaining)
+        page = query_historical_readings(
+            conn,
+            tenant_id=tenant_id,
+            start_time=start_utc,
+            end_time=end_utc,
+            building_id=building_id,
+            device_id=device_id,
+            device_type=device_type,
+            limit=page_size,
+            cursor=cursor,
+            ascending=False,
+            statement_timeout_ms=statement_timeout_ms,
+        )
+        collected.extend(page.items)
+        if not page.next_cursor:
+            break
+        cursor = page.next_cursor
+        if len(collected) >= row_limit:
+            truncated = True
+            break
+
+    rows_serialized = []
+    for item in collected:
+        units = dict(item.units)
+        if "air_quality" in units:
+            units["air_quality"] = queries.AIR_QUALITY_UNIT_LABEL
+        rows_serialized.append(
+            {
+                "event_id": str(item.event_id),
+                "timestamp_utc": item.timestamp.astimezone(UTC).isoformat(),
+                "ingested_at_utc": item.ingested_at.astimezone(UTC).isoformat(),
+                "device_id": str(item.device_id),
+                "device_code": item.device_code,
+                "device_type": item.device_type,
+                "building_id": str(item.building_id),
+                "floor_id": str(item.floor_id),
+                "room_id": str(item.room_id),
+                "sequence_number": item.sequence_number,
+                "measurements": item.measurements,
+                "units": units,
+                "provenance_mode": queries.DEMO_PROVENANCE["mode"],
+            }
+        )
+
+    if export_fmt == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf, lineterminator="\n")
+        writer.writerow(
+            [
+                "event_id",
+                "timestamp_utc",
+                "ingested_at_utc",
+                "device_id",
+                "device_code",
+                "device_type",
+                "building_id",
+                "floor_id",
+                "room_id",
+                "sequence_number",
+                "measurements_json",
+                "units_json",
+                "provenance_mode",
+            ]
+        )
+        for row in rows_serialized:
+            writer.writerow(
+                [
+                    row["event_id"],
+                    row["timestamp_utc"],
+                    row["ingested_at_utc"],
+                    row["device_id"],
+                    _safe_csv_cell(row["device_code"]),
+                    _safe_csv_cell(row["device_type"]),
+                    row["building_id"],
+                    row["floor_id"],
+                    row["room_id"],
+                    row["sequence_number"],
+                    json.dumps(row["measurements"], sort_keys=True, separators=(",", ":")),
+                    json.dumps(row["units"], sort_keys=True, separators=(",", ":")),
+                    row["provenance_mode"],
+                ]
+            )
+        body = buf.getvalue().encode("utf-8")
+        content_type = "text/csv; charset=utf-8"
+        filename = "nexuscore_simulated_telemetry_export.csv"
+    else:
+        payload = {
+            "export_bounds": {
+                "start_time": start_utc.isoformat(),
+                "end_time": end_utc.isoformat(),
+                "max_window_days": MAX_EXPORT_WINDOW_DAYS,
+                "row_limit": row_limit,
+                "max_row_limit": MAX_EXPORT_ROWS,
+                "returned_rows": len(rows_serialized),
+                "truncated": truncated,
+            },
+            "provenance": queries.DEMO_PROVENANCE,
+            "items": rows_serialized,
+        }
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        content_type = "application/json; charset=utf-8"
+        filename = "nexuscore_simulated_telemetry_export.json"
+
+    return {
+        "body": body,
+        "content_type": content_type,
+        "filename": filename,
+        "returned_rows": len(rows_serialized),
+        "truncated": truncated,
     }

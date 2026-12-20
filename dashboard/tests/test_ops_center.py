@@ -224,3 +224,81 @@ def test_commissioning_readiness_groups_by_building_floor_room_and_labels_poc() 
     rm2_out = next(r for r in res["rooms"] if r["room_name"] == "A102 Office")
     assert rm2_out["status"] == "attention"
     assert rm2_out["attention_devices"][0]["device_code"] == "HVAC-001"
+
+
+def test_export_bounded_telemetry_csv_json_and_guardrails() -> None:
+    import json
+    from unittest.mock import patch
+
+    from analytics.readings import HistoricalPage, HistoricalReading
+
+    item = HistoricalReading(
+        event_id=uuid4(),
+        device_id=DEV_ID,
+        device_code="=CMD-001",  # Tests CSV formula-injection neutralization
+        tenant_id=TENANT_ID,
+        site_id=SITE_ID,
+        building_id=BLDG_ID,
+        floor_id=FLOOR_ID,
+        room_id=ROOM_ID,
+        device_type="environmental_sensor",
+        timestamp=REF_TIME - timedelta(minutes=5),
+        ingested_at=REF_TIME - timedelta(minutes=4),
+        sequence_number=7,
+        measurements={"temperature": 22.1, "air_quality": 450},
+        units={"temperature": "celsius", "air_quality": "unknown"},
+    )
+    page = HistoricalPage(items=[item], next_cursor="opaque-next")
+
+    with patch.object(ops_center, "query_historical_readings", return_value=page):
+        csv_out = ops_center.export_bounded_telemetry(
+            Mock(),
+            tenant_id=TENANT_ID,
+            start_time=REF_TIME - timedelta(hours=2),
+            end_time=REF_TIME,
+            fmt="csv",
+            limit=1,
+        )
+        assert csv_out["returned_rows"] == 1
+        assert csv_out["truncated"] is True
+        csv_text = csv_out["body"].decode("utf-8")
+        assert "'=CMD-001" in csv_text
+        assert "simulated_demo" in csv_text
+
+        json_out = ops_center.export_bounded_telemetry(
+            Mock(),
+            tenant_id=TENANT_ID,
+            start_time=REF_TIME - timedelta(hours=2),
+            end_time=REF_TIME,
+            fmt="json",
+            limit=1,
+        )
+        parsed = json.loads(json_out["body"].decode("utf-8"))
+        assert parsed["export_bounds"]["max_window_days"] == 90
+        assert parsed["export_bounds"]["truncated"] is True
+        assert parsed["items"][0]["units"]["air_quality"] == "unknown (unratified)"
+
+    # Guardrails: >90 days, >5000 rows, invalid format rejected
+    with pytest.raises(ValueError, match="90 days"):
+        ops_center.export_bounded_telemetry(
+            Mock(),
+            tenant_id=TENANT_ID,
+            start_time=REF_TIME - timedelta(days=91),
+            end_time=REF_TIME,
+        )
+    with pytest.raises(ValueError, match="between 1 and 5000"):
+        ops_center.export_bounded_telemetry(
+            Mock(),
+            tenant_id=TENANT_ID,
+            start_time=REF_TIME - timedelta(hours=1),
+            end_time=REF_TIME,
+            limit=5001,
+        )
+    with pytest.raises(ValueError, match="format"):
+        ops_center.export_bounded_telemetry(
+            Mock(),
+            tenant_id=TENANT_ID,
+            start_time=REF_TIME - timedelta(hours=1),
+            end_time=REF_TIME,
+            fmt="xlsx",
+        )
