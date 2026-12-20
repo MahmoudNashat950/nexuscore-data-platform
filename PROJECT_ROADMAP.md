@@ -74,7 +74,7 @@ At every iteration choose the first eligible task, or another independent READY 
 | **DE-01** | `GAP-08` / `DEV-003` | `DONE` (owner-approved local commit) | None | Reconcile `docs/database-design.md` (§3.3 `telemetry` columns and §9 V2 status/302 tests) and record the reviewed V3 roadmap, task statuses, and `DEC-V3-01`–`04` in `PROJECT_ROADMAP.md`. No Python/SQL/config/data edits. |
 | **DE-02** | `V2-06` (`QA-008`) | `DONE` | Docker Desktop WSL2 integration enabled | Disposable real PostgreSQL `17.6` / TimescaleDB `2.23.0` integration suite (`infrastructure/docker-compose.test.yml`, zero host DB port, `tmpfs`) — 15/15 passed (`d9ee79c`), plus TimescaleDB chunk-prefixed FK compatibility fix (`c5a8c34`). |
 | **DE-03** | `V2-07` (`QA-009–011`) | `DONE` | `DE-02` + disposable Mosquitto | Disposable `qa-mosquitto` + `qa-timescaledb` E2E, unexpected-topic quarantine, persistent-session recovery, and 100-device 300-event sustained workload (`30.02s`, `9.99 events/s`, zero loss) — 4/4 passed (`c8a0579`); full combined suite `356 passed in 36.90s`. |
-| **DE-DEMO** | Standalone Dashboard Demo & BI UX | `DONE` (Simulated Data) | `DE-02` + loopback `127.0.0.1:8080` | 9-view NexusCore Business Intelligence Dashboard (`dashboard/bi_intelligence.py`, `dashboard/ai_readiness.py`, `dashboard/queries.py`, `dashboard/server.py`, `dashboard/static/*`, `infrastructure/docker-compose.demo.yml`) covering Executive Overview, Business Impact Center, Energy Intelligence, Asset Health, Building Operations, Indoor Environment, Occupancy Intelligence, Data Quality & Reliability, and AI Assistant Experience (categorized business question catalog + 7 read-only agent tool contracts + deterministic SQL preview). Live-verified on `http://127.0.0.1:8080` across desktop (`1440×900`) and mobile (`390×844`). |
+| **DE-DEMO** | Standalone Dashboard Demo & Phase 1 Ops Center | `DONE` (Simulated Data) | `DE-02` + loopback `127.0.0.1:8080` | 9-view NexusCore Business Intelligence Dashboard + Phase 1 Engineering Operations Center (`dashboard/ops_center.py`, `dashboard/bi_intelligence.py`, `dashboard/ai_readiness.py`, `dashboard/queries.py`, `dashboard/server.py`, `dashboard/static/*`) adding Device Troubleshooting Drawer (`/api/demo/device-detail`), Commissioning Readiness view (`/api/demo/commissioning`), and Bounded Data Workspace Export (`/api/demo/export`, max 90d / 5000 rows CSV & JSON). Live-verified on `http://127.0.0.1:8080`. |
 | **DE-04** | `GATE-PR` (`DEC-DE-10`) | `DONE` | Owner PR review & merge approval | PR #11 (`feature/mqtt-subscriber` `5b2c381` → `develop`) merged at `35cb755256976e42ab6bc6300d7e9996c5027b91` (`05bed28` + `5b2c381`); GitHub Actions run `50560145107` passed (`Validate Project` + `Python Tests` both `success`); local `develop` synchronized and `feature/mqtt-subscriber` preserved. |
 | **DE-05** | `DEC-DE-04` / `05` / `08` | `BLOCKED` (DE Policy) | DE owner policy & schema approval | Formal policy designs & test plans documented in `docs/de05-policies-and-operations-design.md`. Automated retention (`DEC-DE-04`), offline-transition scheduler (`OPS-002`), persistent cross-restart continuity marker, and `alerts` (`DEC-DE-08`) remain unimplemented/blocked. |
 
@@ -200,15 +200,15 @@ This command is from discovery; inspect individual tests for external-service si
 
 | Field | Current reported value — verify locally |
 |---|---|
-| Active task | 9-view NexusCore Business Intelligence UX transformation & AI readiness catalog completed and live-verified on `feature/bi-dashboard-ux`; remaining items are external/policy/academic gates |
-| State | `DE-01`–`DE-04` (`GATE-PR` merged `35cb755`, CI `50560145107` green), `DE-DEMO` (9-view BI UX + AI readiness catalog/tool contracts), `OPS-004`/`DQ-008`, `ANA-001–010` (POC isolated), and `INF-008–009` docs DONE; `AI-002–003` + `SIM-012` anomaly scaffold, `contracts_v2.py` + `metadata_reconciler.py`, and `DE-05` designs PARTIAL/PREPARED; `DE-05` (activation), `INT-00`–`05` (joint sign-off, Migration `004`, live integration/API), and `AI-00` (`DEC-AI-01`–`08`) remain `BLOCKED` |
-| Expected HEAD | Post-fix commit on `feature/bi-dashboard-ux` (branched from `feature/post-merge-v3-scaffolds` `adb35f5`; `develop` at `35cb755`; `feature/mqtt-subscriber` preserved at `5b2c381`) |
-| Branch | `feature/bi-dashboard-ux` (tracking `origin/feature/bi-dashboard-ux`) |
-| Working tree | Final BI UX roadmap/docs sync staged for commit |
-| Last regression | Host mocked: `367 passed, 20 skipped in 5.11s` (`387` collected); Live browser verification on `http://127.0.0.1:8080`: all 9 desktop views (`1440×900`) + mobile drawer (`390×844`) verified with HTTP 200 and zero console/runtime errors |
-| Last review | Self-review + live visual browser verification across all 9 views and mobile layout (caught and fixed `fetch_overview`/`latest_measurements` field-name alignment) |
-| Next task | Await external approvals: DE policies (`DE-05`: `DEC-DE-04`/`05`/`08`), Software Team contract sign-off & Migration `004` authorization (`INT-00`/`INT-01`), and academic AI decisions (`DEC-AI-01`–`08`) |
-| Remote publication | `develop` at `35cb755`; `feature/mqtt-subscriber` preserved at `5b2c381`; `feature/post-merge-v3-scaffolds` at `adb35f5`; `feature/bi-dashboard-ux` pushed to `origin` |
+| Active task | Phase 1 Engineering Operations Center (Features 1–3: Device Troubleshooting Drawer, Commissioning Readiness, Bounded Data Workspace Export) completed and live-verified on `feature/phase1-ops-center` |
+| State | `DE-01`–`DE-04` (`GATE-PR` merged `35cb755`, CI `50560145107` green), `DE-DEMO` (9-view BI UX + Phase 1 Engineering Operations Center), `OPS-004`/`DQ-008`, `ANA-001–010` (POC isolated), and `INF-008–009` docs DONE; `AI-002–003` + `SIM-012` anomaly scaffold, `contracts_v2.py` + `metadata_reconciler.py`, and `DE-05` designs PARTIAL/PREPARED; `DE-05` (activation), `INT-00`–`05` (joint sign-off, Migration `004`, live integration/API), and `AI-00` (`DEC-AI-01`–`08`) remain `BLOCKED` |
+| Expected HEAD | Feature 3 commit on `feature/phase1-ops-center` (branched from `feature/bi-dashboard-ux` `93223fb`; `develop` at `35cb755`; `feature/mqtt-subscriber` preserved at `5b2c381`) |
+| Branch | `feature/phase1-ops-center` (tracking `origin/feature/phase1-ops-center`) |
+| Working tree | Phase 1 roadmap/docs sync staged for commit |
+| Last regression | Host mocked: `374 passed, 20 skipped in 6.48s` (`394` collected); Live browser verification on `http://127.0.0.1:8080`: Feature 1 (`never_seen`/`fresh`/`stale`), Feature 2 (`2` buildings/`6` floors/`30` rooms + drawer launch), and Feature 3 (JSON bounds + CSV download + HTTP 400 on `hours=9999`) all verified |
+| Last review | Self-review + live browser verification for every Phase 1 feature |
+| Next task | Await external approvals for Phase 2+ (`DE-05`: `DEC-DE-04`/`05`/`08`, Digitalcom/Software Team `INT-00`/`INT-01` Migration `004`, production `API-001–007` RBAC, and `DEC-AI-01`–`08`) |
+| Remote publication | `develop` at `35cb755`; `feature/mqtt-subscriber` at `5b2c381`; `feature/post-merge-v3-scaffolds` at `adb35f5`; `feature/bi-dashboard-ux` at `93223fb`; `feature/phase1-ops-center` pushed to `origin` |
 | Known blocker | External/approval gates only (`DEC-DE-04`/`05`/`08`, `DEC-SW-01`–`08`, `DEC-INT-01`, `DEC-V3-01`–`04`, Migration `004` auth, `DEC-AI-01`–`08`). Host `nexuscore-mosquitto` remains Exit 3 due to stale `"Ubuntu"` WSL mount (untouched by design). |
 | Interrupted work | None |
 
@@ -716,4 +716,21 @@ Local commit SHAs: 751f900, 2b20c91, plus schema-key fix and this roadmap sync c
 Push or merge performed: PUSHED to origin/feature/bi-dashboard-ux (no merge/force-push/branch deletion).
 Blockers / decision required: Production API/auth (`DEC-SW-07/08`), Software Team integration (`INT-00`), Migration `004`, DE policy activation (`DE-05`), and academic AI sign-off (`DEC-AI-01`–`08`).
 Next eligible task: Await external/policy/academic approvals.
+```
+
+```text
+Date/time (with timezone): 2026-12-20T05:10:00+02:00
+Task ID and status: Phase 1 Engineering Operations Center (Features 1, 2, 3) — DONE (Simulated Demo)
+Base HEAD / branch: 93223fb / feature/bi-dashboard-ux -> feature/phase1-ops-center
+Scope and acceptance criteria:
+- Feature 1 (`9ccc199`): Device Troubleshooting Drawer (`dashboard/ops_center.py`, `/api/demo/device-detail`, slide-over UI in Asset Health & Building Operations) separating Observed Facts, Rule-Based Anomalies, and Unknown Conditions (missing data shown as UNKNOWN, never healthy; device-attributed quarantine only).
+- Feature 2 (`0a674ea`): Commissioning Readiness view (`/api/demo/commissioning`) comparing provisioned vs reporting devices by building, floor, and room with explicit simulated POC inventory disclaimer and 1-click troubleshooting drawer launch.
+- Feature 3: Bounded Data Workspace Export (`/api/demo/export`, CSV/JSON via `query_historical_readings`, max 90-day window, max 5,000 rows, CSV formula-injection neutralization, simulated_demo provenance).
+Tests (commands, results, limitations):
+- Host mocked suite: `374 passed, 20 skipped in 6.48s` (`394` collected items; `git diff --check` clean).
+- Live browser verification on `http://127.0.0.1:8080`: verified Feature 1 (`never_seen`, `fresh`, `stale`), Feature 2 (`2` buildings, `6` floors, `30` rooms, `Incomplete Only` filter + drawer launch), and Feature 3 (JSON bounds preview `500` rows, CSV download `50` rows, HTTP `400` on `hours=9999`).
+Local commit SHAs: 9ccc199, 0a674ea, plus Feature 3 and this roadmap sync commit on `feature/phase1-ops-center`.
+Push or merge performed: PUSHED to origin/feature/phase1-ops-center (no merge/force-push/branch deletion).
+Blockers / decision required: Phase 2+ (`DE-05`, Digitalcom/Software Team `INT-00`/`INT-01`, production RBAC API, `DEC-AI-01`–`08`).
+Next eligible task: Await approval for Phase 2+.
 ```
