@@ -202,28 +202,27 @@ def fetch_business_impact(
     for room in overview["rooms"]:
         r_id = room["room_id"]
         r_devs = devices_by_room.get(r_id, [])
+        room_temp = room.get("temperature_c")
         if room["room_type"] == "server_room":
             server_rooms_total += 1
-            if room["avg_temp_c"] is not None and room["avg_temp_c"] >= 22.0:
+            if room_temp is not None and room_temp >= 22.0:
                 server_exceedance_rooms.append(
                     {
                         "room_id": r_id,
                         "room_name": room["room_name"],
                         "building_name": room["building_name"],
-                        "avg_temp_c": room["avg_temp_c"],
+                        "avg_temp_c": room_temp,
                         "threshold_c": 22.0,
                     }
                 )
-        elif room["avg_temp_c"] is not None and (
-            room["avg_temp_c"] < 20.0 or room["avg_temp_c"] > 24.5
-        ):
+        elif room_temp is not None and (room_temp < 20.0 or room_temp > 24.5):
             comfort_drift_rooms.append(
                 {
                     "room_id": r_id,
                     "room_name": room["room_name"],
                     "building_name": room["building_name"],
                     "room_type": room["room_type"],
-                    "avg_temp_c": room["avg_temp_c"],
+                    "avg_temp_c": room_temp,
                 }
             )
 
@@ -234,7 +233,7 @@ def fetch_business_impact(
             for d in r_devs:
                 if d["freshness_status"] != "fresh":
                     continue
-                meas = d.get("measurements") or {}
+                meas = d.get("latest_measurements") or d.get("measurements") or {}
                 if d["device_type"] == "hvac" and isinstance(meas.get("power"), (int, float)):
                     if float(meas["power"]) >= 400.0:
                         hvac_w += float(meas["power"])

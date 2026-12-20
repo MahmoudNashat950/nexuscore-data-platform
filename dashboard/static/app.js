@@ -307,20 +307,24 @@
         : "Power (W — Feeder vs End-Use Separated)";
 
     const topDecisions = imp.decisions.slice(0, 3);
+    const roomsByBuilding = {};
+    for (const r of ov.rooms || []) {
+      roomsByBuilding[r.building_id] = (roomsByBuilding[r.building_id] || 0) + 1;
+    }
     const buildingsHtml = (ov.buildings || [])
       .map(
         (b) => `
         <div class="contract-item">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <strong>${esc(b.building_name)}</strong>
-            <span class="badge ${b.stale_devices + b.never_seen_devices > 0 ? "badge-amber" : "badge-emerald"} num">
-              ${b.fresh_devices}/${b.total_devices} fresh
+            <span class="badge ${b.stale_count + b.never_seen_count > 0 ? "badge-amber" : "badge-emerald"} num">
+              ${b.fresh_count}/${b.device_count} fresh
             </span>
           </div>
           <div class="room-metrics num">
             <span>Feeder: <strong>${fmtKw(b.feeder_power_w)}</strong></span>
-            <span>Rooms: <strong>${b.room_count}</strong></span>
-            <span>Avg Temp: <strong>${fmtNum(b.avg_temp_c, "°C", 1)}</strong></span>
+            <span>Rooms: <strong>${roomsByBuilding[b.building_id] || 0}</strong></span>
+            <span>Avg Temp: <strong>${fmtNum(b.avg_temperature_c, "°C", 1)}</strong></span>
           </div>
         </div>
       `
@@ -700,7 +704,7 @@
     const devRows = filteredDevs
       .slice(0, 120)
       .map((d) => {
-        const m = d.measurements || {};
+        const m = d.latest_measurements || d.measurements || {};
         const summary = Object.entries(m)
           .slice(0, 4)
           .map(([k, v]) => `${k}: ${typeof v === "number" ? Number(v).toFixed(1) : v}`)
@@ -811,7 +815,7 @@
 
     const tiles = rooms
       .map((r) => {
-        const thermalAlert = r.room_type === "server_room" && r.avg_temp_c !== null && r.avg_temp_c >= 22.0;
+        const thermalAlert = r.room_type === "server_room" && r.temperature_c !== null && r.temperature_c >= 22.0;
         const occTag =
           r.occupied === true
             ? `<span class="badge badge-violet">Occupied</span>`
@@ -826,8 +830,8 @@
             </div>
             <div class="muted" style="font-size:11.5px;">${esc(r.building_name)} · ${esc(r.room_type)}</div>
             <div class="room-metrics num">
-              <span>${r.avg_temp_c !== null ? fmtNum(r.avg_temp_c, "°C", 1) : "—"}</span>
-              <span>${r.fresh_devices}/${r.total_devices} fresh</span>
+              <span>${r.temperature_c !== null ? fmtNum(r.temperature_c, "°C", 1) : "—"}</span>
+              <span>${r.fresh_count}/${r.device_count} fresh</span>
             </div>
           </button>
         `;
@@ -836,7 +840,7 @@
 
     const selectedDevsHtml = roomDevs
       .map((d) => {
-        const m = d.measurements || {};
+        const m = d.latest_measurements || d.measurements || {};
         const measStr = Object.entries(m)
           .map(([k, v]) => `${k}=${typeof v === "number" ? Number(v).toFixed(1) : v}`)
           .join(", ");
@@ -869,7 +873,7 @@
               <h2>${selectedRoom ? esc(selectedRoom.room_name) : "Room Inspector"}</h2>
               <p class="panel-sub">${selectedRoom ? `${esc(selectedRoom.building_name)} · ${esc(selectedRoom.room_type)}` : "Select a room"}</p>
             </div>
-            ${selectedRoom ? `<span class="badge badge-cyan num">${selectedRoom.fresh_devices}/${selectedRoom.total_devices} fresh</span>` : ""}
+            ${selectedRoom ? `<span class="badge badge-cyan num">${selectedRoom.fresh_count}/${selectedRoom.device_count} fresh</span>` : ""}
           </div>
           ${
             selectedRoom
@@ -877,7 +881,7 @@
             <div class="evidence-grid">
               <div class="evidence-tile">
                 <div class="evidence-label">Temperature</div>
-                <div class="evidence-value num">${fmtNum(selectedRoom.avg_temp_c, "°C", 1)}</div>
+                <div class="evidence-value num">${fmtNum(selectedRoom.temperature_c, "°C", 1)}</div>
               </div>
               <div class="evidence-tile">
                 <div class="evidence-label">Occupancy</div>
@@ -1029,8 +1033,8 @@
           </div>
           <div class="muted" style="font-size:11.5px;">${esc(r.building_name)} · ${esc(r.room_type)}</div>
           <div class="room-metrics num">
-            <span>Temp: ${fmtNum(r.avg_temp_c, "°C", 1)}</span>
-            <span>Devices: ${r.fresh_devices}/${r.total_devices}</span>
+            <span>Temp: ${fmtNum(r.temperature_c, "°C", 1)}</span>
+            <span>Devices: ${r.fresh_count}/${r.device_count}</span>
           </div>
         </div>
       `
