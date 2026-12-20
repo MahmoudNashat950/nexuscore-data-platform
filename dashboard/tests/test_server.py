@@ -1,0 +1,91 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
+
+import pytest
+
+from dashboard import queries, server
+
+
+def _mock_pool():
+    pool = Mock()
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = (1,)
+    cm = Mock()
+    cm.__enter__ = Mock(return_value=conn)
+    cm.__exit__ = Mock(return_value=False)
+    pool.connection.return_value = cm
+    return pool
+
+
+@contextmanager
+def _running_server():
+    httpd = server.create_server("127.0.0.1", 0, db_pool=_mock_pool())
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2.0)
+
+
+def test_serves_static_index_and_blocks_traversal():
+    with _running_server() as base:
+        with urllib.request.urlopen(f"{base}/", timeout=5) as res:
+            html = res.read().decode("utf-8")
+            assert res.status == 200
+            assert "SIMULATED DEMO DATA" in html
+
+        with urllib.request.urlopen(f"{base}/static/app.js", timeout=5) as res:
+            assert res.status == 200
+            assert "javascript" in res.headers["Content-Type"]
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(f"{base}/static/../server.py", timeout=5)
+        assert exc.value.code == 404
+
+
+def test_api_endpoints_return_json_and_validate_params():
+    sample = {"ok": True, "provenance": queries.DEMO_PROVENANCE}
+    with (
+        patch.object(queries, "fetch_overview", return_value=sample),
+        patch.object(queries, "fetch_trends", return_value=sample),
+        patch.object(queries, "fetch_devices", return_value=sample),
+        patch.object(queries, "fetch_quarantine_summary", return_value=sample),
+        _running_server() as base,
+    ):
+        for ep in (
+            "/api/demo/health",
+            "/api/demo/overview",
+            "/api/demo/trends?hours=2&bucket_minutes=5",
+            "/api/demo/devices?freshness=fresh&search=TEMP",
+            "/api/demo/quarantine?hours=24&limit=10",
+        ):
+            with urllib.request.urlopen(f"{base}{ep}", timeout=5) as res:
+                assert res.status == 200
+                assert res.headers["Cache-Control"] == "no-store"
+                data = json.loads(res.read().decode("utf-8"))
+                assert data["provenance"]["mode"] == "simulated_demo"
+
+        # Invalid UUID / out-of-range params -> 400
+        for bad in (
+            "/api/demo/overview?building_id=not-a-uuid",
+            "/api/demo/trends?hours=99",
+            "/api/demo/devices?freshness=invalid",
+            "/api/demo/devices?device_type=unknown",
+        ):
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                urllib.request.urlopen(f"{base}{bad}", timeout=5)
+            assert exc.value.code == 400
+
+        # Non-read methods rejected -> 405
+        req = urllib.request.Request(f"{base}/api/demo/overview", method="POST")
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc.value.code == 405

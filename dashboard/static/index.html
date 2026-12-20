@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NexusCore — Smart Building Operations Dashboard (Simulated Demo)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="disclaimer-banner" role="alert">
+    <span class="badge badge-amber">SIMULATED DEMO DATA</span>
+    <span>
+      NexusCore POC topology (Main Campus · Building A &amp; B) backed by an isolated disposable TimescaleDB instance.
+      No live Software Backend, physical hardware, or AI forecasting is connected.
+    </span>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">NC</div>
+      <div>
+        <h1>NexusCore Operations</h1>
+        <p class="subtitle">Executive &amp; Data Engineering Telemetry Overview</p>
+      </div>
+    </div>
+    <div class="status-cluster">
+      <div class="live-pill" id="livePill">
+        <span class="pulse-dot" id="pulseDot"></span>
+        <span id="liveText">Live 5s</span>
+      </div>
+      <div class="timestamp-box">
+        <span class="muted">Updated</span>
+        <strong id="lastUpdated">—</strong>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="filter-bar card" aria-label="Dashboard Filters">
+      <label class="filter-field">
+        <span>Building</span>
+        <select id="buildingFilter">
+          <option value="">All Buildings</option>
+        </select>
+      </label>
+      <label class="filter-field">
+        <span>Device Type</span>
+        <select id="deviceTypeFilter">
+          <option value="">All Device Types</option>
+        </select>
+      </label>
+      <label class="filter-field">
+        <span>Freshness Threshold</span>
+        <select id="thresholdFilter">
+          <option value="30" selected>30 seconds (POC default)</option>
+          <option value="60">60 seconds</option>
+          <option value="120">120 seconds</option>
+        </select>
+      </label>
+      <div class="filter-actions">
+        <button type="button" class="btn btn-secondary" id="toggleAutoBtn">Pause Auto-Refresh</button>
+        <button type="button" class="btn btn-primary" id="refreshBtn">Refresh Now</button>
+      </div>
+    </section>
+
+    <div class="error-banner hidden" id="errorBanner" role="status"></div>
+
+    <section class="kpi-grid" aria-label="Executive KPIs">
+      <article class="card kpi-card">
+        <div class="kpi-label">Fleet Reporting</div>
+        <div class="kpi-value" id="kpiReportingPct">—</div>
+        <div class="kpi-sub" id="kpiFleetCounts">Loading inventory…</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">Attention Needed</div>
+        <div class="kpi-value kpi-warn" id="kpiAttention">—</div>
+        <div class="kpi-sub" id="kpiAttentionSub">Stale · Never seen · Anomaly</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">Campus Feeder Power</div>
+        <div class="kpi-value kpi-cyan" id="kpiFeederKw">—</div>
+        <div class="kpi-sub" id="kpiEndUseSub">HVAC &amp; lighting tracked separately</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">Space Occupancy</div>
+        <div class="kpi-value kpi-violet" id="kpiOccupancyPct">—</div>
+        <div class="kpi-sub" id="kpiOccupancySub">Fresh occupancy sensors</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">Indoor &amp; Server Climate</div>
+        <div class="kpi-value" id="kpiAvgTemp">—</div>
+        <div class="kpi-sub" id="kpiClimateSub">Server peak · Humidity · AQ (unratified)</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">Data Quality (24h)</div>
+        <div class="kpi-value" id="kpiQuarantineCount">—</div>
+        <div class="kpi-sub" id="kpiAcceptanceSub">Quarantined payloads · acceptance %</div>
+      </article>
+    </section>
+
+    <section class="two-col">
+      <article class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2>Historical Telemetry Trends (2h)</h2>
+            <p class="panel-sub">Real TimescaleDB hypertable window · 5-minute buckets · per-device averaged</p>
+          </div>
+          <div class="tab-group" role="tablist" aria-label="Trend Metric">
+            <button type="button" class="tab active" data-metric="power">Power Load</button>
+            <button type="button" class="tab" data-metric="temperature">Temperature</button>
+            <button type="button" class="tab" data-metric="occupancy">Occupancy %</button>
+          </div>
+        </div>
+        <div class="chart-wrap" id="trendChart">
+          <div class="empty-state">Loading historical trend series…</div>
+        </div>
+        <div class="chart-legend" id="trendLegend"></div>
+      </article>
+
+      <article class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2>Actionable Operational Insights</h2>
+            <p class="panel-sub">Deterministic Python rules · Non-AI</p>
+          </div>
+          <span class="badge badge-slate">Rule-Based · Non-AI</span>
+        </div>
+        <div class="insights-list" id="insightsList">
+          <div class="empty-state">Evaluating operational rules…</div>
+        </div>
+      </article>
+    </section>
+
+    <section class="two-col">
+      <article class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2>Building &amp; Room Operations</h2>
+            <p class="panel-sub">Click any room to filter the live device table below</p>
+          </div>
+          <div id="buildingTotals" class="building-totals"></div>
+        </div>
+        <div id="roomsGrid" class="rooms-container">
+          <div class="empty-state">Loading rooms…</div>
+        </div>
+      </article>
+
+      <article class="card panel">
+        <div class="panel-header">
+          <div>
+            <h2>Data-Quality &amp; Quarantine Monitor</h2>
+            <p class="panel-sub">Durable rejections isolated from valid telemetry</p>
+          </div>
+          <span class="badge badge-slate" id="quarantineRateBadge">—</span>
+        </div>
+        <div id="quarantineBars" class="bars-list"></div>
+        <div class="mini-table-wrap">
+          <table class="data-table compact">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Reason</th>
+                <th>Event / Device Ref</th>
+              </tr>
+            </thead>
+            <tbody id="quarantineTableBody">
+              <tr><td colspan="3" class="empty-cell">No quarantined events yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section class="card panel">
+      <div class="panel-header wrap">
+        <div>
+          <h2>Device Fleet &amp; Latest Readings</h2>
+          <p class="panel-sub">Event-time freshness classification (DEC-DE-05) · POC units (DEC-DE-06; air_quality unratified)</p>
+        </div>
+        <div class="fleet-controls">
+          <span class="active-room-chip hidden" id="activeRoomChip">
+            <span id="activeRoomLabel"></span>
+            <button type="button" id="clearRoomBtn" aria-label="Clear room filter">×</button>
+          </span>
+          <input type="search" id="searchInput" class="search-input" placeholder="Search code, room, building, type…" />
+        </div>
+      </div>
+
+      <div class="pill-row" id="freshnessPills" role="group" aria-label="Freshness Filter">
+        <button type="button" class="pill active" data-freshness="">All</button>
+        <button type="button" class="pill" data-freshness="fresh">Fresh</button>
+        <button type="button" class="pill" data-freshness="stale">Stale</button>
+        <button type="button" class="pill" data-freshness="never_seen">Never Seen</button>
+        <button type="button" class="pill" data-freshness="clock_anomaly">Clock Anomaly</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Location</th>
+              <th>Type</th>
+              <th>Freshness</th>
+              <th>Age</th>
+              <th>Latest Measurements</th>
+              <th>Event Time (UTC)</th>
+            </tr>
+          </thead>
+          <tbody id="devicesTableBody">
+            <tr><td colspan="7" class="empty-cell">Loading device fleet…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>NexusCore Data Engineering · Standalone Simulated Demo (dashboard/)</span>
+    <span>Read-only SQL (SET TRANSACTION READ ONLY) · No Software Backend mutation · No production API claim</span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -25,6 +25,50 @@ def test_valid_telemetry_event(base_event):
     assert event.device_type == "environmental_sensor"
 
 
+def test_sequence_number_accepts_bigint_max(base_event):
+    base_event["sequence_number"] = 2**63 - 1
+    event = TelemetryEvent(**base_event, measurements={"temperature": 25.5})
+    assert event.sequence_number == 2**63 - 1
+
+
+@pytest.mark.parametrize("sequence", [2**63, True, False, "1", 1.0, 0, -1])
+def test_sequence_number_requires_positive_bigint(base_event, sequence):
+    base_event["sequence_number"] = sequence
+    with pytest.raises(ValidationError) as exc:
+        TelemetryEvent(**base_event, measurements={"temperature": 25.5})
+    assert exc.value.errors()[0]["loc"] == ("sequence_number",)
+
+
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")])
+def test_reject_non_finite_measurement(base_event, number):
+    with pytest.raises(ValidationError, match="Non-finite measurement"):
+        TelemetryEvent(**base_event, measurements={"temperature": number})
+
+
+def test_integer_measurement_is_not_limited_to_bigint_or_float(base_event):
+    event = TelemetryEvent(**base_event, measurements={"air_quality": 10**400})
+    assert event.measurements["air_quality"] == 10**400
+
+
+def test_reject_integer_exceeding_jsonb_numeric_range(base_event):
+    with pytest.raises(ValidationError):
+        TelemetryEvent(**base_event, measurements={"air_quality": 10**131_072})
+
+
+@pytest.mark.parametrize("mode", ["co\x00ol", "\ud800", "\udfff"])
+def test_reject_jsonb_incompatible_measurement_string(base_event, mode):
+    base_event["device_type"] = "hvac"
+    with pytest.raises(ValidationError, match="Measurement 'mode'"):
+        TelemetryEvent(**base_event, measurements={"mode": mode})
+
+
+def test_accept_unicode_measurement_string(base_event):
+    base_event["device_type"] = "hvac"
+    mode = "تبريد ❄️ 🌡️"
+    event = TelemetryEvent(**base_event, measurements={"mode": mode})
+    assert event.measurements["mode"] == mode
+
+
 def test_reject_invalid_device_type(base_event):
     base_event["device_type"] = "unknown_device"
 
