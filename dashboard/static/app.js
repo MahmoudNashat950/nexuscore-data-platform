@@ -248,38 +248,333 @@
     `;
   }
 
-  function renderDecisionCard(d) {
+  function _silentFilterValue() {
+    const fleet = state.data.overview && state.data.overview.fleet;
+    if (!fleet) return "stale";
+    if (fleet.stale > 0) return "stale";
+    if (fleet.never_seen > 0) return "never_seen";
+    if (fleet.clock_anomaly > 0) return "clock_anomaly";
+    return "";
+  }
+
+  function _normalizeActionsList() {
+    const imp = state.data.impact;
+    const ov = state.data.overview;
+    const comm = state.data.commissioning;
+
+    let rawItems = [];
+    let usingFallback = false;
+
+    if (imp && Array.isArray(imp.decisions)) {
+      rawItems = imp.decisions;
+    } else if (ov && Array.isArray(ov.insights)) {
+      usingFallback = true;
+      rawItems = ov.insights.map((ins) => {
+        const idMap = {
+          "server-room-thermal": ["impact-server-thermal", "thermal_risk"],
+          "unoccupied-energy-waste": ["impact-unoccupied-energy", "energy_waste"],
+          "stale-devices": ["impact-asset-visibility", "asset_reliability"],
+          "never-seen-devices": ["impact-asset-visibility", "asset_reliability"],
+          "clock-anomaly-devices": ["impact-asset-visibility", "asset_reliability"],
+          "quarantine-incidents": ["impact-data-quality", "data_integrity"],
+        };
+        const [mappedId, mappedCat] = idMap[ins.id] || [ins.id, "operational"];
+        return {
+          id: mappedId,
+          category: mappedCat,
+          severity: ins.severity === "high" ? "high" : ins.severity === "medium" ? "medium" : "info",
+          title: ins.title,
+          business_impact: ins.summary,
+          evidence: (ins.examples || []).join(", ") || "Derived from live overview telemetry.",
+          recommended_action: ins.recommended_action,
+          quantified_load_w: null,
+          financial_savings_note:
+            "Not estimated — utility tariff schedule and maintenance cost rates are not configured.",
+          confidence_basis: "Deterministic overview rule fallback — non-AI",
+        };
+      });
+    }
+
+    const sevRank = { critical: 0, high: 1, medium: 2, info: 3 };
+    const sorted = [...rawItems].sort(
+      (a, b) => (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9)
+    );
+
+    const enriched = sorted.map((d) => {
+      const id = d.id || "";
+      const fleet = ov ? ov.fleet : null;
+      const thermal = imp ? imp.thermal_summary : null;
+      const waste = imp ? imp.waste_summary : null;
+      const envHvac = imp ? imp.environment_hvac : null;
+      const occCov = imp ? imp.occupancy_coverage : null;
+      const ingHealth = imp ? imp.ingestion_health : null;
+
+      if (id === "impact-server-thermal") {
+        const rooms = (thermal && thermal.server_exceedance_rooms) || [];
+        const whereText = rooms.length
+          ? rooms.map((r) => `${r.room_name} (${r.building_name} · ${r.avg_temp_c}°C)`).join(", ")
+          : d.evidence || "Server room(s) in current building scope";
+        const extra = [];
+        if (envHvac && envHvac.hvac_cooling_duty_pct !== null && envHvac.hvac_cooling_duty_pct !== undefined) {
+          extra.push(`HVAC cooling duty cycle: ${envHvac.hvac_cooling_duty_pct}%`);
+        }
+        return {
+          ...d,
+          classification: "Operational Anomaly",
+          classificationBadge: "badge-rose",
+          isNotice: false,
+          filterGroup: "climate_energy",
+          plainTitle: "Server room is running above its 22.0°C safe limit",
+          whatHappened: rooms.length
+            ? `${rooms.length} server room(s) measured at or above the 22.0°C operating limit.`
+            : d.title,
+          where: whereText,
+          whyItMatters: d.business_impact,
+          nextStep: d.recommended_action,
+          unknown:
+            "Whether cooling equipment has a mechanical fault is unknown — no hardware fault or maintenance records exist in simulated POC telemetry.",
+          technicalDetails: [
+            `Verified readings: ${d.evidence}`,
+            ...extra,
+            `Rule basis: ${d.confidence_basis}`,
+            `Financial note: ${d.financial_savings_note}`,
+          ],
+          ctaLabel: "Inspect spaces →",
+          goto: "spaces",
+          subTab: "environment",
+        };
+      }
+
+      if (id === "impact-unoccupied-energy") {
+        const rooms = (waste && waste.rooms) || [];
+        const whereText = rooms.length
+          ? rooms.map((r) => `${r.room_name} (${r.building_name} · ${fmtKw(r.total_avoidable_load_w)})`).join(", ")
+          : d.evidence || "Vacant room(s) in current scope";
+        const devs = rooms.flatMap((r) => r.active_devices || []);
+        return {
+          ...d,
+          classification: "Operational Anomaly",
+          classificationBadge: "badge-amber",
+          isNotice: false,
+          filterGroup: "climate_energy",
+          plainTitle: "Empty rooms are drawing active HVAC or lighting power",
+          whatHappened: waste
+            ? `${waste.affected_rooms_count} unoccupied room(s) are drawing ${fmtKw(waste.total_avoidable_load_w)} combined HVAC and lighting load.`
+            : d.business_impact,
+          where: whereText,
+          whyItMatters:
+            "Conditioning or lighting unoccupied rooms wastes electrical load (financial cost is not estimated).",
+          nextStep: d.recommended_action,
+          unknown:
+            "Financial cost impact is unknown (utility tariffs are not configured), and occupancy sensors may not detect a stationary occupant.",
+          technicalDetails: [
+            `Verified readings: ${d.evidence}`,
+            devs.length ? `Active devices flagged: ${devs.join(", ")}` : null,
+            `Rule basis: ${d.confidence_basis}`,
+            `Financial note: ${d.financial_savings_note}`,
+          ].filter(Boolean),
+          ctaLabel: "View energy →",
+          goto: "energy",
+        };
+      }
+
+      if (id === "impact-asset-visibility") {
+        const stale = fleet ? fleet.stale : 0;
+        const never = fleet ? fleet.never_seen : 0;
+        const clock = fleet ? fleet.clock_anomaly : 0;
+        const total = fleet ? fleet.total : 0;
+        const combined = stale + never + clock;
+        const parts = [];
+        if (stale > 0) parts.push(`${stale} stopped reporting (stale)`);
+        if (never > 0) parts.push(`${never} never connected (never_seen)`);
+        if (clock > 0) parts.push(`${clock} clock mismatch (future timestamp)`);
+        const whatText = fleet
+          ? `${combined} of ${total} provisioned devices are not reporting normally: ${parts.join(", ")}.`
+          : d.business_impact;
+        const whereText =
+          comm && comm.summary
+            ? `${comm.summary.incomplete_rooms} of ${comm.summary.total_rooms} rooms across selected building scope`
+            : "Provisioned rooms in current building scope";
+        const extra = [];
+        if (occCov) {
+          extra.push(`Telemetry downtime gaps in last ${state.hours}h: ${occCov.total_downtime_gaps}`);
+        }
+        return {
+          ...d,
+          classification: "Unknown Condition",
+          classificationBadge: "badge-violet",
+          isNotice: false,
+          filterGroup: "silent_devices",
+          plainTitle: "Some devices have stopped sending readings",
+          whatHappened: whatText,
+          where: whereText,
+          whyItMatters:
+            "Silent or never-connected devices create monitoring blind spots — missing data is unknown, never healthy.",
+          nextStep:
+            "Open the filtered device list to inspect individual device history, power, gateway connectivity, and commissioning state.",
+          unknown:
+            "Actual physical room and equipment conditions are unknown while devices are silent. Telemetry gaps do not confirm hardware failure.",
+          technicalDetails: [
+            `Verified counts: ${d.evidence}`,
+            ...extra,
+            `Rule basis: ${d.confidence_basis}`,
+            "Predictive failure status: Unavailable (no hardware fault ground truth)",
+          ],
+          ctaLabel: "View silent devices →",
+          goto: "devices",
+          subTab: "assets",
+          freshness: _silentFilterValue(),
+        };
+      }
+
+      if (id === "impact-comfort-drift") {
+        const rooms = (thermal && thermal.comfort_drift_rooms) || [];
+        const whereText = rooms.length
+          ? rooms.slice(0, 6).map((r) => `${r.room_name} (${r.avg_temp_c}°C)`).join(", ") +
+            (rooms.length > 6 ? ` (+${rooms.length - 6} more)` : "")
+          : d.evidence || "Non-server rooms in current scope";
+        return {
+          ...d,
+          classification: "Operational Anomaly",
+          classificationBadge: "badge-cyan",
+          isNotice: false,
+          filterGroup: "climate_energy",
+          plainTitle: "Some rooms are outside the target comfort temperature",
+          whatHappened: rooms.length
+            ? `${rooms.length} room(s) are outside the 20.0–24.5°C comfort band.`
+            : d.business_impact,
+          where: whereText,
+          whyItMatters:
+            "Temperature drift outside the comfort band can reduce occupant comfort or indicate unbalanced zone setpoints.",
+          nextStep: d.recommended_action,
+          unknown:
+            "Whether room setpoints were intentionally adjusted by occupants or affected by unmeasured outdoor weather is unknown.",
+          technicalDetails: [
+            `Verified readings: ${d.evidence}`,
+            `Rule basis: ${d.confidence_basis}`,
+            `Financial note: ${d.financial_savings_note}`,
+          ],
+          ctaLabel: "Inspect spaces →",
+          goto: "spaces",
+          subTab: "environment",
+        };
+      }
+
+      if (id === "impact-data-quality") {
+        const q = ov ? ov.quarantine : null;
+        const extra = [];
+        if (ingHealth && ingHealth.p95_lag_seconds !== null && ingHealth.p95_lag_seconds !== undefined) {
+          extra.push(`Ingestion lag p50 / p95: ${ingHealth.p50_lag_seconds}s / ${ingHealth.p95_lag_seconds}s`);
+        }
+        return {
+          ...d,
+          classification: "Data-Quality Issue",
+          classificationBadge: "badge-slate",
+          isNotice: true,
+          filterGroup: "data_quality",
+          plainTitle: "Some incoming device payloads were isolated for data quality",
+          whatHappened: q
+            ? `${q.total_quarantined} malformed, duplicate-key, or unregistered payload(s) were isolated over the last 24h (${q.acceptance_rate_pct}% accepted).`
+            : d.business_impact,
+          where: "Telemetry ingestion pipeline (tenant-wide · isolated before analytics)",
+          whyItMatters:
+            "Quarantining invalid messages protects building reports from corrupted readings, though upstream publishers may need correction.",
+          nextStep: d.recommended_action,
+          unknown:
+            "Originating device identity is unknown for malformed or duplicate-key payloads stored with device_id = NULL.",
+          technicalDetails: [
+            `Audit summary: ${d.evidence}`,
+            ...extra,
+            `Rule basis: ${d.confidence_basis}`,
+          ],
+          ctaLabel: "Open Data Trust →",
+          goto: "eng-trust",
+        };
+      }
+
+      return {
+        ...d,
+        classification: "Operational Anomaly",
+        classificationBadge: "badge-slate",
+        isNotice: d.severity === "info",
+        filterGroup: "climate_energy",
+        plainTitle: d.title || "Operational item requires review",
+        whatHappened: d.business_impact || d.title,
+        where: "Selected building scope",
+        whyItMatters: d.business_impact || "Requires operational review.",
+        nextStep: d.recommended_action || "Inspect related building telemetry.",
+        unknown: "Physical hardware fault state is unknown (no fault ground truth in POC data).",
+        technicalDetails: [
+          `Evidence: ${d.evidence || "—"}`,
+          `Rule basis: ${d.confidence_basis || "Deterministic rule — non-AI"}`,
+        ],
+        ctaLabel: "Inspect spaces →",
+        goto: "spaces",
+      };
+    });
+
+    return { items: enriched, usingFallback };
+  }
+
+  function renderActionDetailCard(item) {
+    const attrs = [
+      `data-goto="${esc(item.goto)}"`,
+      item.subTab ? `data-subtab="${esc(item.subTab)}"` : "",
+      item.freshness !== undefined && item.freshness !== ""
+        ? `data-set-freshness="${esc(item.freshness)}"`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
     const loadBadge =
-      d.quantified_load_w !== null && d.quantified_load_w !== undefined
-        ? `<span class="badge badge-amber num">${fmtKw(d.quantified_load_w)} avoidable load</span>`
+      item.quantified_load_w !== null && item.quantified_load_w !== undefined
+        ? `<span class="badge badge-amber num">${fmtKw(item.quantified_load_w)} measured load</span>`
         : "";
+
     return `
-      <article class="decision-card sev-${esc(d.severity)}">
-        <div class="decision-top">
-          <div class="decision-title">${esc(d.title)}</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${loadBadge}
-            ${sevBadge(d.severity)}
+      <article class="action-detail-card sev-${esc(item.severity || "medium")} ${item.isNotice ? "notice-card" : ""}">
+        <div class="action-card-header">
+          <div>
+            <div class="action-card-badges">
+              ${sevBadge(item.severity || "medium")}
+              <span class="badge ${esc(item.classificationBadge)}">${esc(item.classification)}</span>
+              ${loadBadge}
+            </div>
+            <h3 class="action-card-title">${esc(item.plainTitle)}</h3>
+          </div>
+          <button type="button" class="btn ${item.isNotice ? "btn-secondary" : "btn-primary"}" ${attrs}>${esc(item.ctaLabel)}</button>
+        </div>
+
+        <div class="action-facts-grid">
+          <div class="action-fact-cell">
+            <div class="action-fact-label">1. What happened</div>
+            <div>${esc(item.whatHappened)}</div>
+          </div>
+          <div class="action-fact-cell">
+            <div class="action-fact-label">2. Where</div>
+            <div>${esc(item.where)}</div>
+          </div>
+          <div class="action-fact-cell">
+            <div class="action-fact-label">3. Why it matters</div>
+            <div>${esc(item.whyItMatters)}</div>
+          </div>
+          <div class="action-fact-cell">
+            <div class="action-fact-label">4. What should happen next</div>
+            <div>${esc(item.nextStep)}</div>
+          </div>
+          <div class="action-fact-cell full-span unknown-cell">
+            <div class="action-fact-label">5. What remains unknown</div>
+            <div>${esc(item.unknown)}</div>
           </div>
         </div>
-        <div class="decision-grid">
-          <div class="decision-box">
-            <div class="decision-box-label">Business Impact</div>
-            <div>${esc(d.business_impact)}</div>
+
+        <details class="evidence-disclosure">
+          <summary>View supporting evidence &amp; technical details</summary>
+          <div class="evidence-disclosure-body">
+            ${(item.technicalDetails || []).map((line) => `<div>• ${esc(line)}</div>`).join("")}
           </div>
-          <div class="decision-box">
-            <div class="decision-box-label">Verified Telemetry Evidence</div>
-            <div>${esc(d.evidence)}</div>
-          </div>
-          <div class="decision-box">
-            <div class="decision-box-label">Recommended Action</div>
-            <div>${esc(d.recommended_action)}</div>
-          </div>
-        </div>
-        <div class="decision-foot">
-          <span>Basis: ${esc(d.confidence_basis)}</span>
-          <span>Financial note: ${esc(d.financial_savings_note)}</span>
-        </div>
+        </details>
       </article>
     `;
   }
@@ -552,77 +847,125 @@
     el.innerHTML = `${statusHtml}${spotlightHtml}${kpisHtml}${actionsHtml}${trendHtml}`;
   }
 
-  /* ---- 2. BUSINESS IMPACT CENTER (Preserved under Actions) ---- */
+  /* ---- 2. ACTIONS CENTER (Phase 2 Redesign) ---- */
   function renderImpact(targetEl) {
     const el = targetEl || document.getElementById("view-actions");
-    const imp = state.data.impact;
-    if (!imp) {
-      el.innerHTML = `<div class="card empty-state">Loading business impact center…</div>`;
+    if (!state.data.impact && !state.data.overview) {
+      el.innerHTML = `<div class="card empty-state">Loading operational actions…</div>`;
       return;
     }
 
-    const categories = [
-      ["", "All Decisions"],
-      ["thermal_risk", "Thermal Risk"],
-      ["energy_waste", "Energy Waste"],
-      ["asset_reliability", "Asset Reliability"],
-      ["indoor_environment", "Indoor Environment"],
-      ["data_integrity", "Data Integrity"],
+    const { items, usingFallback } = _normalizeActionsList();
+
+    const urgentCount = items.filter(
+      (i) => !i.isNotice && (i.severity === "critical" || i.severity === "high")
+    ).length;
+    const attentionCount = items.filter(
+      (i) => !i.isNotice && i.severity !== "critical" && i.severity !== "high"
+    ).length;
+    const noticeCount = items.filter((i) => i.isNotice).length;
+
+    const climateEnergyCount = items.filter((i) => i.filterGroup === "climate_energy").length;
+    const silentCount = items.filter((i) => i.filterGroup === "silent_devices").length;
+    const dqCount = items.filter((i) => i.filterGroup === "data_quality").length;
+
+    const filterPills = [
+      ["", `All (${items.length})`],
+      ["urgent", `Urgent (${urgentCount})`],
+      ["climate_energy", `Climate & Energy (${climateEnergyCount})`],
+      ["silent_devices", `Silent Devices (${silentCount})`],
+      ["data_quality", `Data Quality (${dqCount})`],
     ];
 
-    const filtered = state.impactCategory
-      ? imp.decisions.filter((d) => d.category === state.impactCategory)
-      : imp.decisions;
+    const filtered = items.filter((item) => {
+      if (!state.impactCategory) return true;
+      if (state.impactCategory === "urgent") {
+        return !item.isNotice && (item.severity === "critical" || item.severity === "high");
+      }
+      return item.filterGroup === state.impactCategory;
+    });
+
+    const operationalItems = filtered.filter((i) => !i.isNotice);
+    const noticeItems = filtered.filter((i) => i.isNotice);
+
+    const fallbackNotice = usingFallback
+      ? `<div class="callout warn"><strong>Limited Detail Mode:</strong> Detailed impact feed is temporarily unavailable; displaying live operational rules from overview data.</div>`
+      : "";
 
     el.innerHTML = `
-      <div class="callout warn">
-        <strong>Governance &amp; Honesty Standard:</strong> Every decision below is backed strictly by live SQL queries against the simulated TimescaleDB demo database.
-        Financial dollar savings and predictive hardware failure probabilities are <strong>intentionally not fabricated</strong> because utility tariffs and failure labels are not configured.
-      </div>
-
-      <div class="grid-kpi">
-        <article class="card kpi-card">
-          <div class="kpi-label">Active Operational Decisions</div>
-          <div class="kpi-value text-cyan">${imp.decisions.length}</div>
-          <div class="kpi-sub">Prioritized by operational severity</div>
-        </article>
-        <article class="card kpi-card">
-          <div class="kpi-label">Critical / High Items</div>
-          <div class="kpi-value text-rose">${imp.decisions.filter((d) => d.severity === "critical" || d.severity === "high").length}</div>
-          <div class="kpi-sub">Immediate facilities review recommended</div>
-        </article>
-        <article class="card kpi-card">
-          <div class="kpi-label">Measured Unoccupied Waste</div>
-          <div class="kpi-value text-amber">${fmtKw(imp.waste_summary.total_avoidable_load_w)}</div>
-          <div class="kpi-sub">${imp.waste_summary.affected_rooms_count} vacant room(s) · cost not estimated</div>
-        </article>
-        <article class="card kpi-card">
-          <div class="kpi-label">Readiness Score</div>
-          <div class="kpi-value text-emerald">${imp.readiness.score} / 100</div>
-          <div class="kpi-sub">${esc(imp.readiness.formula)}</div>
-        </article>
-      </div>
-
-      <article class="card">
-        <div class="panel-header">
-          <div>
-            <h2>Prioritized Decision Queue</h2>
-            <p class="panel-sub">Filter by operational impact domain</p>
-          </div>
-          <span class="badge badge-slate">Rule-Based · Non-AI</span>
+      <div class="actions-canvas">
+        ${fallbackNotice}
+        <div class="callout">
+          <strong>Live Read-Only Guidance:</strong> Items reflect current simulated sensor rules and do not represent confirmed equipment faults, utility cost savings, or persisted incident tickets.
         </div>
-        <div class="pill-row" id="impactCategoryPills">
-          ${categories
+
+        <section class="actions-summary-strip" aria-label="Actions Summary">
+          <div class="summary-chip-card">
+            <div>
+              <div class="summary-chip-label">Urgent Operational Issues</div>
+              <div class="summary-chip-sub">Critical &amp; high severity</div>
+            </div>
+            <div class="summary-chip-val ${urgentCount > 0 ? "text-rose" : "text-emerald"}">${urgentCount}</div>
+          </div>
+          <div class="summary-chip-card">
+            <div>
+              <div class="summary-chip-label">Other Operational Attention</div>
+              <div class="summary-chip-sub">Medium severity conditions</div>
+            </div>
+            <div class="summary-chip-val ${attentionCount > 0 ? "text-cyan" : "text-emerald"}">${attentionCount}</div>
+          </div>
+          <div class="summary-chip-card">
+            <div>
+              <div class="summary-chip-label">Data-Quality Notices</div>
+              <div class="summary-chip-sub">Isolated before analytics</div>
+            </div>
+            <div class="summary-chip-val ${noticeCount > 0 ? "text-amber" : "text-emerald"}">${noticeCount}</div>
+          </div>
+        </section>
+
+        <div class="pill-row" id="impactCategoryPills" role="group" aria-label="Filter Actions">
+          ${filterPills
             .map(
               ([val, lbl]) =>
                 `<button type="button" class="pill ${state.impactCategory === val ? "active" : ""}" data-impact-cat="${esc(val)}">${esc(lbl)}</button>`
             )
             .join("")}
         </div>
-        <div class="decision-list">
-          ${filtered.length ? filtered.map(renderDecisionCard).join("") : `<div class="empty-state">No active decisions in this category.</div>`}
-        </div>
-      </article>
+
+        <section>
+          <div class="panel-header" style="margin-bottom:10px;">
+            <div>
+              <h2>Operational Issues (${operationalItems.length})</h2>
+              <p class="panel-sub">Sorted by severity · Click any action button to inspect the affected rooms or devices</p>
+            </div>
+          </div>
+          <div class="decision-list">
+            ${
+              operationalItems.length
+                ? operationalItems.map(renderActionDetailCard).join("")
+                : `<div class="card empty-state">No operational issues match the selected filter.</div>`
+            }
+          </div>
+        </section>
+
+        ${
+          noticeItems.length
+            ? `
+          <section>
+            <div class="panel-header" style="margin-bottom:10px;">
+              <div>
+                <h2>Data-Quality &amp; Informational Notices (${noticeItems.length})</h2>
+                <p class="panel-sub">Pipeline hygiene notices kept separate from building equipment conditions</p>
+              </div>
+            </div>
+            <div class="decision-list">
+              ${noticeItems.map(renderActionDetailCard).join("")}
+            </div>
+          </section>
+        `
+            : ""
+        }
+      </div>
     `;
   }
 
@@ -1731,8 +2074,8 @@
     });
 
     const actionsBadge = document.getElementById("navActionsCount");
-    if (actionsBadge && state.data.impact) {
-      const cnt = (state.data.impact.decisions || []).length;
+    if (actionsBadge && (state.data.impact || state.data.overview)) {
+      const cnt = _normalizeActionsList().items.length;
       actionsBadge.textContent = String(cnt);
       actionsBadge.classList.toggle("hidden", cnt === 0);
     }
