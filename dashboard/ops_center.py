@@ -76,6 +76,7 @@ def fetch_device_troubleshooting(
     *,
     tenant_id: UUID,
     device_id: UUID,
+    site_ids: tuple[UUID, ...] | None = None,
     hours: int = 24,
     reference_time: datetime | None = None,
     freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
@@ -103,8 +104,9 @@ def fetch_device_troubleshooting(
     start_time = ref_time - timedelta(hours=window_hours)
 
     with queries._read_only_tx(conn, statement_timeout_ms):
+        site_clause = " AND d.site_id = ANY(%s)" if site_ids is not None else ""
         dev_row = conn.execute(
-            """
+            f"""
             SELECT
                 d.device_id,
                 d.device_code,
@@ -140,9 +142,9 @@ def fetch_device_troubleshooting(
             LEFT JOIN public.device_state AS ds
               ON ds.device_id = d.device_id
             WHERE d.tenant_id = %s
-              AND d.device_id = %s
+              AND d.device_id = %s{site_clause}
             """,
-            (tenant_id, device_id),
+            (tenant_id, device_id, list(site_ids)) if site_ids is not None else (tenant_id, device_id),
         ).fetchone()
 
         if dev_row is None:
@@ -498,6 +500,7 @@ def fetch_commissioning_readiness(
     conn: psycopg.Connection,
     *,
     tenant_id: UUID,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     reference_time: datetime | None = None,
     freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
@@ -519,11 +522,12 @@ def fetch_commissioning_readiness(
     )
 
     hierarchy = queries.fetch_hierarchy(
-        conn, tenant_id=tenant_id, statement_timeout_ms=statement_timeout_ms
+        conn, tenant_id=tenant_id, site_ids=site_ids, statement_timeout_ms=statement_timeout_ms
     )
     latest = query_latest_readings(
         conn,
         tenant_id=tenant_id,
+        site_ids=site_ids,
         building_id=building_id,
         limit=1000,
         reference_time=ref_time,
@@ -684,6 +688,7 @@ def export_bounded_telemetry(
     start_time: datetime,
     end_time: datetime,
     fmt: str = "csv",
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     device_id: UUID | None = None,
     device_type: str | None = None,
@@ -718,6 +723,7 @@ def export_bounded_telemetry(
             tenant_id=tenant_id,
             start_time=start_utc,
             end_time=end_utc,
+            site_ids=site_ids,
             building_id=building_id,
             device_id=device_id,
             device_type=device_type,

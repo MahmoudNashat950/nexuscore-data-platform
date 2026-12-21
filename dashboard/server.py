@@ -21,11 +21,15 @@ from uuid import UUID
 
 from psycopg_pool import ConnectionPool
 
+from pydantic import ValidationError
+
+from agent.contracts import AgentAskRequest, TrustedAuthContext, UserRole
+from agent.orchestrator import DeterministicAgentOrchestrator
 from analytics.readings import DEFAULT_FRESHNESS_SECONDS, MEASUREMENT_UNITS
 from dashboard import ai_readiness, bi_intelligence, demo_feeder, ops_center, queries
 from nexuscore_ingestion.config import settings
 from nexuscore_ingestion.database import _configure_connection
-from nexuscore_ingestion.provision import TENANT_ID
+from nexuscore_ingestion.provision import SITE_ID, TENANT_ID
 from nexuscore_ingestion.repositories import quarantine as quarantine_repo
 from nexuscore_ingestion.repositories import telemetry as telemetry_repo
 
@@ -122,11 +126,25 @@ def _parse_optional_search(params: dict[str, list[str]]) -> str | None:
     return value or None
 
 
+MAX_AGENT_POST_BYTES = 8192
+
+
 def make_handler(
     *,
     db_pool: Any,
     tenant_id: UUID = TENANT_ID,
+    site_id: UUID = SITE_ID,
 ) -> type[BaseHTTPRequestHandler]:
+    agent_orchestrator = DeterministicAgentOrchestrator()
+    demo_agent_auth = TrustedAuthContext(
+        user_id="demo-operator",
+        role=UserRole.FACILITY_MGR,
+        tenant_id=tenant_id,
+        allowed_site_ids=(site_id,),
+        allow_all_sites=False,
+        demo_mode=True,
+    )
+
     class DashboardHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -286,7 +304,11 @@ def make_handler(
                     limit = _parse_int_param(params, "limit", 25, 1, 100)
                     with db_pool.connection() as conn:
                         payload = queries.fetch_quarantine_summary(
-                            conn, hours=hours, limit=limit
+                            conn,
+                            tenant_id=tenant_id,
+                            include_unattributed=True,
+                            hours=hours,
+                            limit=limit,
                         )
                     self._send_json(HTTPStatus.OK, payload, head_only=head_only)
                     return
@@ -459,7 +481,67 @@ def make_handler(
                 {"error": "Read-only demo server supports GET and HEAD only"},
             )
 
-        do_POST = _method_not_allowed
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/demo/agent/ask":
+                self._method_not_allowed()
+                return
+
+            try:
+                content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if content_type != "application/json":
+                    raise BadRequestError("Content-Type must be application/json")
+                raw_len = self.headers.get("Content-Length")
+                if raw_len is None:
+                    raise BadRequestError("Content-Length header is required")
+                try:
+                    length = int(raw_len)
+                except ValueError as exc:
+                    raise BadRequestError("Invalid Content-Length header") from exc
+                if length < 2 or length > MAX_AGENT_POST_BYTES:
+                    raise BadRequestError(
+                        f"Request body size must be between 2 and {MAX_AGENT_POST_BYTES} bytes"
+                    )
+                raw_body = self.rfile.read(length)
+                try:
+                    payload_obj = json.loads(raw_body.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise BadRequestError("Request body must be valid UTF-8 JSON") from exc
+                if not isinstance(payload_obj, dict):
+                    raise BadRequestError("Request body must be a JSON object")
+
+                try:
+                    ask_req = AgentAskRequest.model_validate(payload_obj)
+                except ValidationError as exc:
+                    raise BadRequestError(
+                        f"Invalid agent request: {exc.errors()[0].get('msg', 'validation failed')}"
+                    ) from exc
+
+                with db_pool.connection() as conn:
+                    agent_resp = agent_orchestrator.handle_request(
+                        conn,
+                        ask_req,
+                        demo_agent_auth,
+                    )
+                self._send_json(
+                    HTTPStatus.OK,
+                    agent_resp.model_dump(mode="json"),
+                    head_only=False,
+                )
+            except (BadRequestError, ValueError) as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": str(exc)},
+                    head_only=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Dashboard POST /api/demo/agent/ask failed: %s", type(exc).__name__)
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": "Internal server error"},
+                    head_only=False,
+                )
+
         do_PUT = _method_not_allowed
         do_PATCH = _method_not_allowed
         do_DELETE = _method_not_allowed
@@ -473,8 +555,9 @@ def create_server(
     *,
     db_pool: Any,
     tenant_id: UUID = TENANT_ID,
+    site_id: UUID = SITE_ID,
 ) -> ThreadingHTTPServer:
-    handler_cls = make_handler(db_pool=db_pool, tenant_id=tenant_id)
+    handler_cls = make_handler(db_pool=db_pool, tenant_id=tenant_id, site_id=site_id)
     return ThreadingHTTPServer((host, port), handler_cls)
 
 

@@ -100,7 +100,7 @@ _DEFAULT_TOOLS: tuple[ToolSpec, ...] = (
         backing_function="analytics.domain_metrics.query_environment_hvac_analytics",
         source_tables=("public.telemetry", "public.devices", "public.rooms"),
         data_source="timescaledb:simulated_poc",
-        max_window_days=90,
+        max_window_days=1,
         max_rows=5000,
     ),
     ToolSpec(
@@ -113,7 +113,7 @@ _DEFAULT_TOOLS: tuple[ToolSpec, ...] = (
         backing_function="analytics.domain_metrics.query_occupancy_and_coverage",
         source_tables=("public.telemetry", "public.devices", "public.rooms"),
         data_source="timescaledb:simulated_poc",
-        max_window_days=90,
+        max_window_days=1,
         max_rows=5000,
     ),
     # ---- Domain 2: Devices & Building Systems (Active Demo) ----
@@ -181,7 +181,7 @@ _DEFAULT_TOOLS: tuple[ToolSpec, ...] = (
         backing_function="analytics.domain_metrics.query_energy_analytics",
         source_tables=("public.telemetry", "public.devices", "public.rooms"),
         data_source="timescaledb:simulated_poc",
-        max_window_days=90,
+        max_window_days=1,
         max_rows=5000,
     ),
     ToolSpec(
@@ -369,6 +369,11 @@ class ToolRegistry:
             return (
                 "abstained_unauthorized",
                 f"Role '{auth.role.value}' is not authorized to invoke '{spec.tool_id}'.",
+            )
+        if not auth.has_site_scope():
+            return (
+                "abstained_unauthorized",
+                "No authorized site scope granted for this context (fail-closed policy).",
             )
         if spec.availability is ToolAvailability.UNAVAILABLE_MISSING_SOURCE:
             return (

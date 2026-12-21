@@ -123,6 +123,7 @@ def _filter_fingerprint(
     *,
     tenant_id: UUID,
     site_id: UUID | None,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None,
     floor_id: UUID | None,
     room_id: UUID | None,
@@ -136,6 +137,7 @@ def _filter_fingerprint(
         {
             "tenant_id": str(tenant_id),
             "site_id": str(site_id) if site_id else None,
+            "site_ids": sorted(str(s) for s in site_ids) if site_ids is not None else None,
             "building_id": str(building_id) if building_id else None,
             "floor_id": str(floor_id) if floor_id else None,
             "room_id": str(room_id) if room_id else None,
@@ -215,6 +217,7 @@ def query_historical_readings(
     start_time: datetime,
     end_time: datetime,
     site_id: UUID | None = None,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     floor_id: UUID | None = None,
     room_id: UUID | None = None,
@@ -238,6 +241,7 @@ def query_historical_readings(
     fingerprint = _filter_fingerprint(
         tenant_id=tenant_id,
         site_id=site_id,
+        site_ids=site_ids,
         building_id=building_id,
         floor_id=floor_id,
         room_id=room_id,
@@ -259,6 +263,9 @@ def query_historical_readings(
     if site_id is not None:
         clauses.append("d.site_id = %s")
         params.append(site_id)
+    if site_ids is not None:
+        clauses.append("d.site_id = ANY(%s)")
+        params.append(list(site_ids))
     if building_id is not None:
         clauses.append("r.building_id = %s")
         params.append(building_id)
@@ -351,6 +358,7 @@ def query_latest_readings(
     *,
     tenant_id: UUID,
     site_id: UUID | None = None,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     floor_id: UUID | None = None,
     room_id: UUID | None = None,
@@ -379,6 +387,9 @@ def query_latest_readings(
     if site_id is not None:
         clauses.append("d.site_id = %s")
         params.append(site_id)
+    if site_ids is not None:
+        clauses.append("d.site_id = ANY(%s)")
+        params.append(list(site_ids))
     if building_id is not None:
         clauses.append("r.building_id = %s")
         params.append(building_id)

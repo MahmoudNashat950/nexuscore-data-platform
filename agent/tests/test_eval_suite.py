@@ -43,6 +43,7 @@ from dashboard import queries
 
 
 TENANT_ID = uuid4()
+SITE_ID = uuid4()
 REF_TIME = datetime(2026, 5, 6, 12, 0, 0, tzinfo=UTC)
 
 
@@ -51,6 +52,7 @@ def _auth(role: UserRole = UserRole.DATA_ENG) -> TrustedAuthContext:
         user_id=f"user-{role.value}",
         role=role,
         tenant_id=TENANT_ID,
+        allowed_site_ids=(SITE_ID,),
         demo_mode=True,
     )
 
@@ -298,12 +300,14 @@ def test_60_case_categorized_behavioral_evaluation_suite() -> None:
     assert any(s.status == "ok" for s in r_part.sources)
     assert any(s.status == "timeout" for s in r_part.sources)
 
-    # Case 8.4: unknown catalog question_id falls back cleanly without crash
+    # Case 8.4: unknown catalog question_id abstains with clarification_required (never guesses)
     total_cases += 1
     r_unk = orch.handle_request(
         Mock(), AgentAskRequest(question_id="unknown-catalog-id"), _auth(UserRole.OWNER), reference_time=REF_TIME
     )
-    assert r_unk.answer_status is AnswerStatus.ANSWERED
+    assert r_unk.answer_status is AnswerStatus.ABSTAINED_MISSING_DATA
+    assert any(a.category == "clarification_required" for a in r_unk.abstentions)
+    assert len(r_unk.sources) == 0
 
     # 9. Boundary / malformed / oversized inputs (4)
     for bad_payload in (
@@ -336,11 +340,19 @@ def test_verified_executor_redacts_unattributed_quarantine_for_non_data_eng_role
         "energy": {"feeder_power_w": 5000.0},
         "occupancy": {"occupied_rooms": 3, "monitored_rooms": 6, "occupancy_rate_pct": 50.0},
         "quarantine": {"total_quarantined": 4, "recent": [{"device_id": None, "rejection_reason": "duplicate_json_key"}]},
+        "insights": [
+            {"id": "stale-devices", "severity": "medium", "title": "1 stale device"},
+            {"id": "quarantine-incidents", "severity": "medium", "title": "4 quarantined payload(s)"},
+        ],
     }
     with patch.object(queries, "fetch_overview", return_value=fake_overview) as mock_ov:
         owner_res = execute_verified_tool(Mock(), spec, _auth(UserRole.OWNER), args, reference_time=REF_TIME)
         assert mock_ov.call_args.kwargs["tenant_id"] == TENANT_ID
+        assert mock_ov.call_args.kwargs["site_ids"] == (SITE_ID,)
+        assert mock_ov.call_args.kwargs["include_quarantine"] is False
         assert owner_res.raw_data["quarantine"] == {"redacted_for_role": True}
+        assert all(i["id"] != "quarantine-incidents" for i in owner_res.raw_data["insights"])
 
         de_res = execute_verified_tool(Mock(), spec, _auth(UserRole.DATA_ENG), args, reference_time=REF_TIME)
+        assert mock_ov.call_args.kwargs["include_quarantine"] is True
         assert de_res.raw_data["quarantine"]["total_quarantined"] == 4

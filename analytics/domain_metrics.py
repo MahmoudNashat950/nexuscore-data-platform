@@ -14,6 +14,9 @@ import psycopg
 from analytics.readings import DEFAULT_STATEMENT_TIMEOUT_MS, MAX_WINDOW
 
 
+MAX_SCOPED_TELEMETRY_ROWS = 5000
+
+
 def _require_window(start_time: datetime, end_time: datetime) -> tuple[datetime, datetime]:
     if start_time.tzinfo is None or start_time.utcoffset() is None:
         raise ValueError("start_time must be timezone-aware")
@@ -101,12 +104,21 @@ def _fetch_scoped_telemetry(
     start_time: datetime,
     end_time: datetime,
     device_types: Sequence[str],
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     room_id: UUID | None = None,
+    max_rows: int = MAX_SCOPED_TELEMETRY_ROWS,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> list[tuple]:
     start, end = _require_window(start_time, end_time)
     timeout_ms = _require_timeout(statement_timeout_ms)
+    if (
+        isinstance(max_rows, bool)
+        or not isinstance(max_rows, int)
+        or max_rows < 1
+        or max_rows > MAX_SCOPED_TELEMETRY_ROWS
+    ):
+        raise ValueError(f"max_rows must be an integer between 1 and {MAX_SCOPED_TELEMETRY_ROWS}")
     clauses = [
         "d.tenant_id = %s",
         "t.timestamp >= %s",
@@ -114,12 +126,16 @@ def _fetch_scoped_telemetry(
         "t.device_type = ANY(%s)",
     ]
     params: list[Any] = [tenant_id, start, end, list(device_types)]
+    if site_ids is not None:
+        clauses.append("d.site_id = ANY(%s)")
+        params.append(list(site_ids))
     if building_id is not None:
         clauses.append("r.building_id = %s")
         params.append(building_id)
     if room_id is not None:
         clauses.append("d.room_id = %s")
         params.append(room_id)
+    params.append(max_rows + 1)
 
     sql = f"""
         SELECT
@@ -140,6 +156,7 @@ def _fetch_scoped_telemetry(
          AND r.site_id = d.site_id
         WHERE {' AND '.join(clauses)}
         ORDER BY t.timestamp ASC, t.event_id ASC
+        LIMIT %s
     """
     with conn.transaction():
         conn.execute("SET TRANSACTION READ ONLY")
@@ -156,21 +173,27 @@ def query_energy_analytics(
     tenant_id: UUID,
     start_time: datetime,
     end_time: datetime,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     room_id: UUID | None = None,
+    max_rows: int = MAX_SCOPED_TELEMETRY_ROWS,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Compute reset-safe energy deltas and power statistics (feeder vs end-use separated)."""
-    rows = _fetch_scoped_telemetry(
+    raw_rows = _fetch_scoped_telemetry(
         conn,
         tenant_id=tenant_id,
         start_time=start_time,
         end_time=end_time,
         device_types=("energy_meter", "hvac", "smart_lighting"),
+        site_ids=site_ids,
         building_id=building_id,
         room_id=room_id,
+        max_rows=max_rows,
         statement_timeout_ms=statement_timeout_ms,
     )
+    truncated = len(raw_rows) > max_rows
+    rows = raw_rows[:max_rows]
 
     meter_energy: dict[UUID, list[tuple[datetime, float]]] = defaultdict(list)
     meter_power: dict[UUID, list[float]] = defaultdict(list)
@@ -219,6 +242,8 @@ def query_energy_analytics(
     return {
         "window_start": start_time.astimezone(UTC).isoformat(),
         "window_end": end_time.astimezone(UTC).isoformat(),
+        "truncated": truncated,
+        "row_limit": max_rows,
         "total_feeder_energy_kwh": round(total_kwh, 6),
         "total_counter_resets": total_resets,
         "meters": meters_out,
@@ -256,22 +281,28 @@ def query_environment_hvac_analytics(
     tenant_id: UUID,
     start_time: datetime,
     end_time: datetime,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     room_id: UUID | None = None,
     server_temp_threshold_c: float = 22.0,
+    max_rows: int = MAX_SCOPED_TELEMETRY_ROWS,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Compute climate statistics, unratified air quality, and HVAC cooling duty cycle."""
-    rows = _fetch_scoped_telemetry(
+    raw_rows = _fetch_scoped_telemetry(
         conn,
         tenant_id=tenant_id,
         start_time=start_time,
         end_time=end_time,
         device_types=("environmental_sensor", "hvac"),
+        site_ids=site_ids,
         building_id=building_id,
         room_id=room_id,
+        max_rows=max_rows,
         statement_timeout_ms=statement_timeout_ms,
     )
+    truncated = len(raw_rows) > max_rows
+    rows = raw_rows[:max_rows]
 
     temps: list[float] = []
     hums: list[float] = []
@@ -346,6 +377,8 @@ def query_environment_hvac_analytics(
     return {
         "window_start": start_time.astimezone(UTC).isoformat(),
         "window_end": end_time.astimezone(UTC).isoformat(),
+        "truncated": truncated,
+        "row_limit": max_rows,
         "avg_temp_c": round(sum(temps) / len(temps), 2) if temps else None,
         "min_temp_c": round(min(temps), 2) if temps else None,
         "max_temp_c": round(max(temps), 2) if temps else None,
@@ -369,7 +402,9 @@ def query_occupancy_and_coverage(
     end_time: datetime,
     bucket_minutes: int = 5,
     expected_interval_seconds: float = 10.0,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
+    max_rows: int = MAX_SCOPED_TELEMETRY_ROWS,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Compute room-deduplicated occupancy rate, per-device coverage, and downtime gaps."""
@@ -382,7 +417,7 @@ def query_occupancy_and_coverage(
     window_seconds = (end - start).total_seconds()
     expected_per_device = max(1.0, window_seconds / expected_interval_seconds)
 
-    rows = _fetch_scoped_telemetry(
+    raw_rows = _fetch_scoped_telemetry(
         conn,
         tenant_id=tenant_id,
         start_time=start,
@@ -394,9 +429,13 @@ def query_occupancy_and_coverage(
             "smart_lighting",
             "hvac",
         ),
+        site_ids=site_ids,
         building_id=building_id,
+        max_rows=max_rows,
         statement_timeout_ms=statement_timeout_ms,
     )
+    truncated = len(raw_rows) > max_rows
+    rows = raw_rows[:max_rows]
 
     bucket_sec = bucket_minutes * 60
     room_buckets: dict[tuple[UUID, int], bool] = {}
@@ -442,6 +481,8 @@ def query_occupancy_and_coverage(
     return {
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
+        "truncated": truncated,
+        "row_limit": max_rows,
         "bucket_minutes": bucket_minutes,
         "room_buckets_observed": total_room_buckets,
         "room_buckets_occupied": occupied_room_buckets,

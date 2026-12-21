@@ -78,7 +78,14 @@ class AnswerStatus(StrEnum):
 
 
 class TrustedAuthContext(BaseModel):
-    """Immutable server-constructed authorization context (never parsed from LLM/client args)."""
+    """Immutable server-constructed authorization context (never parsed from LLM/client args).
+
+    Site authorization policy (fail-closed):
+    - Non-empty ``allowed_site_ids`` restricts execution strictly to those sites.
+    - Empty ``allowed_site_ids`` with ``allow_all_sites=False`` (default) DENIES access.
+    - Empty ``allowed_site_ids`` with ``allow_all_sites=True`` explicitly grants
+      tenant-wide access across all sites of ``tenant_id``.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -86,6 +93,7 @@ class TrustedAuthContext(BaseModel):
     role: UserRole
     tenant_id: UUID
     allowed_site_ids: tuple[UUID, ...] = ()
+    allow_all_sites: bool = False
     demo_mode: bool = False
 
     def permissions(self) -> frozenset[str]:
@@ -93,6 +101,9 @@ class TrustedAuthContext(BaseModel):
 
     def has_permissions(self, required: frozenset[str]) -> bool:
         return required.issubset(self.permissions())
+
+    def has_site_scope(self) -> bool:
+        return bool(self.allowed_site_ids) or self.allow_all_sites
 
 
 class AgentAskRequest(BaseModel):
@@ -103,6 +114,8 @@ class AgentAskRequest(BaseModel):
     question: str | None = Field(default=None, min_length=1, max_length=500)
     question_id: str | None = Field(default=None, min_length=1, max_length=80)
     building_id: UUID | None = None
+    device_id: UUID | None = None
+    device_code: str | None = Field(default=None, min_length=1, max_length=64)
     hours: int = Field(default=2, ge=1, le=24)
     freshness_threshold_seconds: float = Field(default=30.0, gt=0.0, le=86400.0)
 
@@ -158,9 +171,16 @@ class DeviceListArgs(BaseToolArgs):
 
 
 class DeviceDetailArgs(BaseToolArgs):
-    device_id: UUID
+    device_id: UUID | None = None
+    device_code: str | None = Field(default=None, min_length=1, max_length=64)
     hours: int = Field(default=24, ge=1, le=24)
     freshness_threshold_seconds: float = Field(default=30.0, gt=0.0, le=86400.0)
+
+    @model_validator(mode="after")
+    def require_device_identifier(self) -> DeviceDetailArgs:
+        if self.device_id is None and not self.device_code:
+            raise ValueError("Either 'device_id' or 'device_code' must be provided")
+        return self
 
 
 class CommissioningArgs(BaseToolArgs):
@@ -229,7 +249,13 @@ class AbstentionDetail(BaseModel):
     domain: Domain
     tool_id: str | None = None
     reason: str
-    category: Literal["missing_data_source", "unauthorized", "excluded_capability", "tool_error"]
+    category: Literal[
+        "missing_data_source",
+        "unauthorized",
+        "excluded_capability",
+        "tool_error",
+        "clarification_required",
+    ]
 
 
 class GroundedAgentResponse(BaseModel):

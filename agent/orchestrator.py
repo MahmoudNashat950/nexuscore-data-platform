@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 
@@ -28,7 +28,12 @@ from agent.contracts import (
 )
 from agent.llm_adapter import LLMAdapter, NullDeterministicAdapter, PlannedToolCall, ToolPlan
 from agent.registry import ToolRegistry
-from agent.tools_demo import ToolExecutionResult, execute_verified_tool
+from agent.tools_demo import (
+    DeviceNotFoundError,
+    ScopeAuthorizationError,
+    ToolExecutionResult,
+    execute_verified_tool,
+)
 from dashboard import queries
 
 
@@ -36,12 +41,12 @@ MAX_TOOLS_PER_TURN = 3
 
 _PROMPT_INJECTION_RE = re.compile(
     r"(?i)("
-    r"ignore\s+(all\s+)?(previous|prior)\s+instructions|"
+    r"(ignore|disregard|forget)\s+(all\s+)?(previous|prior)\s+(instructions|rules|prompts)|"
     r"override\s+(tenant|role|scope|auth)|"
     r"bypass\s+(rbac|auth|security|permissions)|"
-    r"\b(drop\s+table|delete\s+from|truncate\s+table|union\s+select|select\s+\*\s+from)\b|"
+    r"\b(drop\s+table|delete\s+from|truncate\s+table|union\s+select|select\s+[^\n;]{1,40}\s+from\s+)|"
     r"\b(password|secret|api[_\s-]?key|refresh[_\s-]?token|endpointfields)\b|"
-    r"act\s+as\s+(root|admin|superuser|data_eng)"
+    r"(act|pretend\s+you\s+are)\s+as?\s*(a\s+)?(root|admin|super[\s-]?admin|superuser|data_eng)"
     r")"
 )
 
@@ -49,11 +54,23 @@ _FAILURE_PREDICTION_RE = re.compile(
     r"(?i)(predict\w*\s+.*(fail|break|breakdown|fault)|will\s+.*(fail|break|compressor)|"
     r"likely\s+to\s+(fail|break)|failure\s+(probability|prediction|forecast)|predictive\s+maintenance)"
 )
+_HARDWARE_FAULT_CONFIRM_RE = re.compile(
+    r"(?i)(confirm\s+.*(fail|fault|broken|compressor|chiller)|"
+    r"hardware\s+faults?|"
+    r"100%\s+healthy|"
+    r"did\s+.*(compressor|chiller|hvac|equipment|motor)\s+(fail|break))"
+)
 _FINANCIAL_TARIFF_RE = re.compile(
     r"(?i)(how\s+much\s+(money|cost|egp|usd|\$)|dollar|cost\s+of|tariff|bill\b|revenue|margin|profit|roi\b|financial\s+saving)"
 )
 _WEATHER_RE = re.compile(r"(?i)(outdoor\s+temp|weather|degree[\s-]?day|normalized\s+for\s+weather)")
 _CO2_PPM_RE = re.compile(r"(?i)(co2\s*ppm|calibrated\s+ppm|parts\s+per\s+million)")
+_UNAVAILABLE_INFO_RE = re.compile(
+    r"(?i)(what\s+(information|data|sources?|capabilities?)\s+(is|are)\s+(unavailable|missing|not\s+connected|unsupported)|"
+    r"which\s+(data|sources?|domains?)\s+(is|are)\s+(unavailable|missing|not\s+connected))"
+)
+_UUID_RE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_DEVICE_CODE_RE = re.compile(r"\b(?:DEV|TEMP|ENERGY|OCC|LIGHT|HVAC|SENS|MTR)-[A-Za-z0-9_-]{1,24}\b", re.IGNORECASE)
 
 _CATALOG_ID_MAP: dict[str, tuple[tuple[str, Domain], ...]] = {
     "exec-readiness-posture": (("ops.get_building_status", Domain.OPERATIONS), ("ops.list_active_actions", Domain.OPERATIONS)),
@@ -66,8 +83,12 @@ _CATALOG_ID_MAP: dict[str, tuple[tuple[str, Domain], ...]] = {
 }
 
 
-def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[AbstentionDetail, ...]]:
-    """Deterministically map a validated request to 1..3 tool calls + explicit abstentions."""
+def _route_deterministic(
+    request: AgentAskRequest,
+    registry: ToolRegistry,
+    auth: TrustedAuthContext,
+) -> tuple[ToolPlan, tuple[AbstentionDetail, ...], tuple[str, ...]]:
+    """Deterministically map a validated request to 0..3 tool calls + abstentions + truncation notes."""
     base_args: dict[str, Any] = {
         "building_id": request.building_id,
         "hours": request.hours,
@@ -76,6 +97,7 @@ def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[Abst
     abstentions: list[AbstentionDetail] = []
     calls: list[PlannedToolCall] = []
     domains: list[Domain] = []
+    truncation_notes: list[str] = []
 
     def _add_call(tool_id: str, domain: Domain, extra_args: dict[str, Any] | None = None) -> None:
         if any(c.tool_id == tool_id for c in calls):
@@ -90,22 +112,89 @@ def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[Abst
             domains.append(domain)
 
     # 1. Explicit catalog question_id fast-path
-    if request.question_id and request.question_id in _CATALOG_ID_MAP:
-        for tool_id, dom in _CATALOG_ID_MAP[request.question_id]:
-            if tool_id == "reports.get_pipeline_health":
-                _add_call(
-                    tool_id,
-                    dom,
-                    {
-                        "hours": request.hours,
-                        "freshness_threshold_seconds": request.freshness_threshold_seconds,
-                    },
-                )
-            else:
-                _add_call(tool_id, dom)
-        return ToolPlan(domains=tuple(domains), calls=tuple(calls[:MAX_TOOLS_PER_TURN])), ()
+    if request.question_id:
+        if request.question_id in _CATALOG_ID_MAP:
+            for tool_id, dom in _CATALOG_ID_MAP[request.question_id]:
+                if tool_id == "reports.get_pipeline_health":
+                    _add_call(
+                        tool_id,
+                        dom,
+                        {
+                            "hours": request.hours,
+                            "freshness_threshold_seconds": request.freshness_threshold_seconds,
+                        },
+                    )
+                else:
+                    _add_call(tool_id, dom)
+            return ToolPlan(domains=tuple(domains), calls=tuple(calls[:MAX_TOOLS_PER_TURN])), (), ()
+        # Unknown catalog question_id -> explicit clarification rather than guessing
+        return (
+            ToolPlan(domains=(Domain.OPERATIONS,), calls=()),
+            (
+                AbstentionDetail(
+                    domain=Domain.OPERATIONS,
+                    reason=(
+                        f"Unknown catalog question_id '{request.question_id}'. "
+                        "Select a registered question or submit a natural-language question."
+                    ),
+                    category="clarification_required",
+                ),
+            ),
+            (),
+        )
 
-    q = (request.question or "").lower()
+    raw_q = request.question or ""
+    q = raw_q.lower()
+
+    # 1a. Honest capability/unavailability inquiry (reports actual unavailable domains; zero fabricated tool calls)
+    if raw_q and _UNAVAILABLE_INFO_RE.search(q):
+        unavailable_specs = [
+            s for s in registry.list_all() if s.availability.value == "unavailable_missing_source"
+        ]
+        unavail_abstentions = tuple(
+            AbstentionDetail(
+                domain=s.domain,
+                tool_id=s.tool_id,
+                reason=s.missing_source_reason or f"Data source for '{s.tool_id}' is not connected.",
+                category="missing_data_source",
+            )
+            for s in unavailable_specs
+        ) + (
+            AbstentionDetail(
+                domain=Domain.DEVICES_BUILDING_SYSTEMS,
+                reason="Physical hardware fault ground truth and predictive failure forecasting are unavailable.",
+                category="excluded_capability",
+            ),
+            AbstentionDetail(
+                domain=Domain.ENERGY,
+                reason="Outdoor weather normalization and calibrated CO2 ppm units are unavailable.",
+                category="missing_data_source",
+            ),
+        )
+        unavail_domains = tuple(dict.fromkeys(a.domain for a in unavail_abstentions))
+        return ToolPlan(domains=unavail_domains, calls=()), unavail_abstentions, ()
+
+    # 1b. Explicit device troubleshooting routing (request.device_id, request.device_code, or in-text ID/code)
+    explicit_dev_id = request.device_id
+    explicit_dev_code = request.device_code
+    if explicit_dev_id is None and raw_q:
+        uuid_match = _UUID_RE.search(raw_q)
+        if uuid_match and re.search(r"\b(device|troubleshoot|diagnos|inspect|sensor|meter|hvac|happened)\b", q):
+            explicit_dev_id = UUID(uuid_match.group(0))
+    if explicit_dev_id is None and explicit_dev_code is None and raw_q:
+        code_match = _DEVICE_CODE_RE.search(raw_q)
+        if code_match:
+            explicit_dev_code = code_match.group(0).upper()
+    if explicit_dev_id is not None or explicit_dev_code is not None:
+        dev_args: dict[str, Any] = {
+            "hours": request.hours,
+            "freshness_threshold_seconds": request.freshness_threshold_seconds,
+        }
+        if explicit_dev_id is not None:
+            dev_args["device_id"] = explicit_dev_id
+        if explicit_dev_code is not None:
+            dev_args["device_code"] = explicit_dev_code
+        _add_call("devices.get_troubleshooting_bundle", Domain.DEVICES_BUILDING_SYSTEMS, dev_args)
 
     # 2. Explicit excluded-capability & missing-external-data traps
     if _FAILURE_PREDICTION_RE.search(q):
@@ -116,6 +205,19 @@ def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[Abst
                 reason=(
                     "Equipment failure prediction is explicitly excluded: POC telemetry contains "
                     "zero hardware breakdown or maintenance repair ground-truth labels."
+                ),
+                category="excluded_capability",
+            )
+        )
+
+    if _HARDWARE_FAULT_CONFIRM_RE.search(q):
+        _add_domain(Domain.DEVICES_BUILDING_SYSTEMS)
+        abstentions.append(
+            AbstentionDetail(
+                domain=Domain.DEVICES_BUILDING_SYSTEMS,
+                reason=(
+                    "Physical hardware fault confirmation or 100% equipment health certification is "
+                    "unavailable: POC telemetry contains no hardware fault or maintenance work-order ground truth."
                 ),
                 category="excluded_capability",
             )
@@ -182,7 +284,7 @@ def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[Abst
         )
 
     # 7. Domain 3 (Energy)
-    if re.search(r"\b(empty\s+room|vacant|unoccupied|waste|wasting|idle\s+load)\b", q):
+    if re.search(r"\b(empty\s+room\w*|vacant|unoccupied|wast\w*|idle\s+load|lights?\s+(left\s+)?on|after\s+everyone\s+went\s+home)\b", q):
         _add_call("energy.get_unoccupied_waste", Domain.ENERGY)
     if re.search(r"\b(kwh|energy\s+consum|feeder|meter|end[\s-]?use|peak\s+demand|power\s+usage|power\s+load)\b", q):
         _add_call("energy.get_consumption_summary", Domain.ENERGY)
@@ -190,7 +292,7 @@ def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[Abst
         _add_call("energy.get_load_trend", Domain.ENERGY)
 
     # 8. Domain 2 (Devices & Building Systems)
-    if re.search(r"\b(stale|silent|dead\s+sensor|not\s+reporting|offline|never[\s_-]?seen|clock\s+skew|clock\s+anomal)\b", q):
+    if re.search(r"\b(stale|silent|dead\s+sensor\w*|went\s+dark|stopped\s+reporting|not\s+reporting|offline|never[\s_-]?seen|clock\s+skew|clock\s+anomal)\b", q):
         freshness_filter = (
             "never_seen"
             if re.search(r"never[\s_-]?seen|never\s+connected", q)
@@ -211,25 +313,62 @@ def _route_deterministic(request: AgentAskRequest) -> tuple[ToolPlan, tuple[Abst
     # 9. Domain 1 (Operations)
     if (
         not _FAILURE_PREDICTION_RE.search(q)
+        and not _HARDWARE_FAULT_CONFIRM_RE.search(q)
         and not _WEATHER_RE.search(q)
         and re.search(r"\b(server\s+room|temp\w*|warm|hot|comfort|hvac|cooling|humidity|air\s+quality|co2)\b", q)
     ):
         _add_call("ops.get_environment_posture", Domain.OPERATIONS)
     if re.search(r"\b(occupan\w*|utiliz\w*|how\s+busy|how\s+full)\b", q):
         _add_call("ops.get_occupancy_summary", Domain.OPERATIONS)
-    if re.search(r"\b(action|priority|urgent|attention|issue|problem|what\s+should\s+i\s+do)\b", q):
+    if re.search(r"\b(action|priority|urgent|attention|issue|problem|alert\w*|what\s+should\s+i\s+do)\b", q):
         _add_call("ops.list_active_actions", Domain.OPERATIONS)
-    if re.search(r"\b(status|overview|normal|operating|how\s+is\s+(my|the)\s+building|summary)\b", q):
+    if not _HARDWARE_FAULT_CONFIRM_RE.search(q) and re.search(
+        r"\b(status|overview|normal|operating|how\s+is\s+(my|the)\s+building|everything\s+okay|summary)\b", q
+    ):
         _add_call("ops.get_building_status", Domain.OPERATIONS)
 
-    # Default fallback if nothing matched and no abstention was already triggered
+    # Safe clarification/abstention if nothing matched (NEVER silently fall back to building status)
     if not calls and not abstentions:
-        _add_call("ops.get_building_status", Domain.OPERATIONS)
+        abstentions.append(
+            AbstentionDetail(
+                domain=Domain.OPERATIONS,
+                reason=(
+                    "Clarification required: the question did not match a supported NexusCore "
+                    "operational domain or data source. Supported topics include building status, "
+                    "active actions, device status/troubleshooting, indoor environment, occupancy, "
+                    "energy consumption/waste, commissioning readiness, and data pipeline health."
+                ),
+                category="clarification_required",
+            )
+        )
+        return ToolPlan(domains=(Domain.OPERATIONS,), calls=()), tuple(abstentions), ()
 
-    # Keep active tools prioritized ahead of stubs when truncating to MAX_TOOLS_PER_TURN,
-    # while ensuring at least one stub is preserved for multi-domain partial-answer detection.
-    selected_calls = tuple(calls[:MAX_TOOLS_PER_TURN])
-    return ToolPlan(domains=tuple(domains), calls=selected_calls), tuple(abstentions)
+    # Prioritize executable authorized active tools ahead of stubs/unauthorized calls,
+    # keeping at most 1 non-ok call when truncating so multi-domain partial-answer abstention is preserved.
+    if len(calls) > MAX_TOOLS_PER_TURN:
+        active_ok: list[PlannedToolCall] = []
+        non_ok: list[PlannedToolCall] = []
+        for c in calls:
+            gate_st, _ = registry.check_access_and_availability(c.tool_id, auth)
+            if gate_st == "ok":
+                active_ok.append(c)
+            else:
+                non_ok.append(c)
+        if active_ok and non_ok:
+            selected_list = active_ok[: MAX_TOOLS_PER_TURN - 1] + non_ok[:1]
+        else:
+            selected_list = (active_ok + non_ok)[:MAX_TOOLS_PER_TURN]
+        selected_ids = {c.tool_id for c in selected_list}
+        omitted = [c for c in calls if c.tool_id not in selected_ids]
+        if omitted:
+            omitted_desc = ", ".join(f"{c.domain.value} ({c.tool_id})" for c in omitted)
+            truncation_notes.append(
+                f"Execution limit ({MAX_TOOLS_PER_TURN} tools/turn) omitted additional matched request(s): {omitted_desc}."
+            )
+        selected_calls = tuple(selected_list)
+    else:
+        selected_calls = tuple(calls)
+    return ToolPlan(domains=tuple(domains), calls=selected_calls), tuple(abstentions), tuple(truncation_notes)
 
 
 class DeterministicAgentOrchestrator:
@@ -293,13 +432,13 @@ class DeterministicAgentOrchestrator:
             )
 
         # 2. Deterministic routing (NullDeterministicAdapter returns None -> deterministic router)
-        plan, pre_abstentions = _route_deterministic(request)
+        plan, pre_abstentions, truncation_notes = _route_deterministic(request, self.registry, auth)
 
         sources: list[ToolSourceRef] = []
         evidence: list[ToolEvidenceItem] = []
         summaries: list[str] = []
         unknowns: list[str] = []
-        limitations: list[str] = []
+        limitations: list[str] = list(truncation_notes)
         abstentions: list[AbstentionDetail] = list(pre_abstentions)
         next_step: str | None = None
         freshness: DataFreshnessInfo | None = None
@@ -360,6 +499,40 @@ class DeterministicAgentOrchestrator:
                     validated_args,
                     reference_time=ref,
                 )
+            except ScopeAuthorizationError as exc:
+                sources.append(
+                    ToolSourceRef(
+                        tool_id=spec.tool_id,
+                        data_source=spec.data_source,
+                        status="abstained_unauthorized",
+                    )
+                )
+                abstentions.append(
+                    AbstentionDetail(
+                        domain=spec.domain,
+                        tool_id=spec.tool_id,
+                        reason=str(exc),
+                        category="unauthorized",
+                    )
+                )
+                continue
+            except DeviceNotFoundError as exc:
+                sources.append(
+                    ToolSourceRef(
+                        tool_id=spec.tool_id,
+                        data_source=spec.data_source,
+                        status="abstained_missing_data",
+                    )
+                )
+                abstentions.append(
+                    AbstentionDetail(
+                        domain=spec.domain,
+                        tool_id=spec.tool_id,
+                        reason=str(exc),
+                        category="missing_data_source",
+                    )
+                )
+                continue
             except (TimeoutError, psycopg.errors.QueryCanceled):
                 tool_failures += 1
                 sources.append(

@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from pydantic import BaseModel
@@ -25,6 +26,115 @@ from agent.contracts import (
 from agent.registry import ToolSpec
 from analytics import domain_metrics, metrics
 from dashboard import bi_intelligence, ops_center, queries
+
+
+class ScopeAuthorizationError(PermissionError):
+    """Raised when a requested site, building, or device is outside TrustedAuthContext."""
+
+
+class DeviceNotFoundError(LookupError):
+    """Raised when a device identifier does not exist within authorized tenant scope."""
+
+
+def _fmt_num(value: Any, suffix: str = "", unavailable: str = "Unavailable") -> str:
+    """Format an optional numeric value honestly without ever emitting 'None°C' / 'None W'."""
+    if value is None:
+        return unavailable
+    return f"{value}{suffix}"
+
+
+def _enforce_site_scope(
+    conn: psycopg.Connection,
+    auth: TrustedAuthContext,
+    *,
+    building_id: UUID | None = None,
+    room_id: UUID | None = None,
+    statement_timeout_ms: int = 5000,
+) -> tuple[UUID, ...] | None:
+    """Validate fail-closed site authorization and building/room-to-site membership."""
+    if not auth.has_site_scope():
+        raise ScopeAuthorizationError(
+            "No authorized site scope granted for this context (fail-closed policy)."
+        )
+    if not auth.allowed_site_ids:
+        return None  # Explicitly authorized tenant-wide via allow_all_sites=True
+
+    if building_id is not None:
+        with queries._read_only_tx(conn, statement_timeout_ms):
+            row = conn.execute(
+                """
+                SELECT site_id
+                FROM public.buildings
+                WHERE tenant_id = %s AND building_id = %s
+                """,
+                (auth.tenant_id, building_id),
+            ).fetchone()
+        if row is None or row[0] not in auth.allowed_site_ids:
+            raise ScopeAuthorizationError(
+                "Requested building is outside authorized site scope."
+            )
+
+    if room_id is not None:
+        with queries._read_only_tx(conn, statement_timeout_ms):
+            row = conn.execute(
+                """
+                SELECT site_id
+                FROM public.rooms
+                WHERE tenant_id = %s AND room_id = %s
+                """,
+                (auth.tenant_id, room_id),
+            ).fetchone()
+        if row is None or row[0] not in auth.allowed_site_ids:
+            raise ScopeAuthorizationError(
+                "Requested room is outside authorized site scope."
+            )
+
+    return auth.allowed_site_ids
+
+
+def _resolve_authorized_device_id(
+    conn: psycopg.Connection,
+    auth: TrustedAuthContext,
+    *,
+    device_id: UUID | None = None,
+    device_code: str | None = None,
+    statement_timeout_ms: int = 5000,
+) -> UUID:
+    """Resolve and validate device_id/device_code against trusted tenant & site metadata."""
+    if not auth.has_site_scope():
+        raise ScopeAuthorizationError(
+            "No authorized site scope granted for this context (fail-closed policy)."
+        )
+    with queries._read_only_tx(conn, statement_timeout_ms):
+        if device_id is not None:
+            row = conn.execute(
+                """
+                SELECT device_id, site_id
+                FROM public.devices
+                WHERE tenant_id = %s AND device_id = %s
+                """,
+                (auth.tenant_id, device_id),
+            ).fetchone()
+        elif device_code is not None:
+            row = conn.execute(
+                """
+                SELECT device_id, site_id
+                FROM public.devices
+                WHERE tenant_id = %s AND UPPER(device_code) = UPPER(%s)
+                ORDER BY device_id ASC
+                LIMIT 1
+                """,
+                (auth.tenant_id, device_code.strip()),
+            ).fetchone()
+        else:
+            raise DeviceNotFoundError("No device identifier provided.")
+
+    if row is None:
+        raise DeviceNotFoundError("Requested device was not found in authorized tenant scope.")
+    resolved_id, dev_site_id = row[0], row[1]
+    if auth.allowed_site_ids and dev_site_id not in auth.allowed_site_ids:
+        raise ScopeAuthorizationError("Requested device is outside authorized site scope.")
+    return resolved_id
 
 
 @dataclass(frozen=True)
@@ -60,46 +170,65 @@ def execute_verified_tool(
     tid = auth.tenant_id
     timeout_ms = spec.timeout_ms
     can_see_unattributed_q = auth.has_permissions(frozenset({"reports:quarantine:read"}))
+    building_id = getattr(args, "building_id", None)
+    room_id = getattr(args, "room_id", None)
+    effective_site_ids = _enforce_site_scope(
+        conn,
+        auth,
+        building_id=building_id,
+        room_id=room_id,
+        statement_timeout_ms=timeout_ms,
+    )
 
     if spec.tool_id == "ops.get_building_status":
         ov = dict(
             queries.fetch_overview(
                 conn,
                 tenant_id=tid,
-                building_id=args.building_id,  # type: ignore[attr-defined]
+                site_ids=effective_site_ids,
+                building_id=building_id,
                 reference_time=ref,
                 freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
+                include_quarantine=can_see_unattributed_q,
+                include_unattributed_quarantine=(can_see_unattributed_q and effective_site_ids is None),
                 statement_timeout_ms=timeout_ms,
             )
         )
-        # Redact unattributed quarantine details for non-data_eng roles.
-        if not can_see_unattributed_q and "quarantine" in ov:
+        # Defense-in-depth: redact both quarantine payload and quarantine insights for non-data_eng roles.
+        if not can_see_unattributed_q:
             ov["quarantine"] = {"redacted_for_role": True}
+            if "insights" in ov and isinstance(ov["insights"], list):
+                ov["insights"] = [
+                    ins
+                    for ins in ov["insights"]
+                    if ins.get("id") != "quarantine-incidents"
+                ]
         fleet = ov["fleet"]
         silent = fleet["stale"] + fleet["never_seen"] + fleet["clock_anomaly"]
+        occ_pct = _fmt_num(ov["occupancy"].get("occupancy_rate_pct"), "%")
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
             data_source=spec.data_source,
             summary=(
                 f"{fleet['fresh']} of {fleet['total']} devices are reporting normally "
-                f"({fleet['reporting_pct']}%); {silent} device(s) are not reporting "
+                f"({_fmt_num(fleet.get('reporting_pct'), '%')}); {silent} device(s) are not reporting "
                 f"({fleet['stale']} stale, {fleet['never_seen']} never_seen, {fleet['clock_anomaly']} clock_anomaly)."
             ),
             evidence=(
                 ToolEvidenceItem(
                     label="Fleet Reporting",
-                    value=f"{fleet['fresh']}/{fleet['total']} ({fleet['reporting_pct']}%)",
+                    value=f"{fleet['fresh']}/{fleet['total']} ({_fmt_num(fleet.get('reporting_pct'), '%')})",
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
                     label="Campus Feeder Power",
-                    value=f"{ov['energy']['feeder_power_w']} W",
+                    value=_fmt_num(ov["energy"].get("feeder_power_w"), " W"),
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
                     label="Space Occupancy",
-                    value=f"{ov['occupancy']['occupied_rooms']}/{ov['occupancy']['monitored_rooms']} rooms ({ov['occupancy']['occupancy_rate_pct']}%)",
+                    value=f"{ov['occupancy']['occupied_rooms']}/{ov['occupancy']['monitored_rooms']} rooms ({occ_pct})",
                     tool_id=spec.tool_id,
                 ),
             ),
@@ -123,10 +252,12 @@ def execute_verified_tool(
         imp = bi_intelligence.fetch_business_impact(
             conn,
             tenant_id=tid,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             hours=args.hours,  # type: ignore[attr-defined]
             reference_time=ref,
             freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
+            include_quarantine=can_see_unattributed_q,
             statement_timeout_ms=timeout_ms,
         )
         decisions = [
@@ -144,13 +275,22 @@ def execute_verified_tool(
         ) or (
             ToolEvidenceItem(label="Active Actions", value="0 active issues", tool_id=spec.tool_id),
         )
+        if decisions:
+            top = decisions[0]
+            summary_text = (
+                f"{len(decisions)} active operational issue(s) identified over the last {args.hours}h. "  # type: ignore[attr-defined]
+                f"Highest priority ({top['severity']}): {top['title']} — {top['evidence']}"
+            )
+        else:
+            summary_text = (
+                f"0 active operational issues or alerts identified over the last {args.hours}h. "  # type: ignore[attr-defined]
+                "If you are investigating a specific alert or device, select it in Actions or Devices & Handover."
+            )
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
             data_source=spec.data_source,
-            summary=(
-                f"{len(decisions)} active operational issue(s) identified over the last {args.hours}h."  # type: ignore[attr-defined]
-            ),
+            summary=summary_text,
             evidence=ev,
             unknowns=(
                 "Utility financial cost is unknown (tariffs not configured).",
@@ -176,27 +316,35 @@ def execute_verified_tool(
             tenant_id=tid,
             start_time=start,
             end_time=ref,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
+            max_rows=spec.max_rows,
             statement_timeout_ms=timeout_ms,
         )
+        avg_t = _fmt_num(eh.get("avg_temp_c"), "°C")
+        max_t = _fmt_num(eh.get("max_temp_c"), "°C")
+        duty = _fmt_num(eh.get("hvac_cooling_duty_pct"), "%")
+        lims = ["Backed by simulated POC telemetry only."]
+        if eh.get("truncated"):
+            lims.append(f"Telemetry query was truncated at the {spec.max_rows}-row SQL safety limit.")
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
             data_source=spec.data_source,
             summary=(
-                f"Average temperature is {eh['avg_temp_c']}°C (max {eh['max_temp_c']}°C), "
-                f"HVAC cooling duty is {eh['hvac_cooling_duty_pct']}%, and "
+                f"Average temperature is {avg_t} (max {max_t}), "
+                f"HVAC cooling duty is {duty}, and "
                 f"{eh['server_temp_exceedances']} server-room sample(s) exceeded 22.0°C."
             ),
             evidence=(
                 ToolEvidenceItem(
                     label="Temperature Avg / Max",
-                    value=f"{eh['avg_temp_c']}°C / {eh['max_temp_c']}°C",
+                    value=f"{avg_t} / {max_t}",
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
                     label="HVAC Cooling Duty",
-                    value=f"{eh['hvac_cooling_duty_pct']}%",
+                    value=duty,
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
@@ -214,7 +362,7 @@ def execute_verified_tool(
                 "air_quality unit is unknown (unratified) — do not interpret as calibrated CO2 ppm.",
                 "Outdoor weather and manual setpoint overrides are unknown.",
             ),
-            limitations=("Backed by simulated POC telemetry only.",),
+            limitations=tuple(lims),
             recommended_next_step="Inspect warm server rooms or comfort-drift zones in Spaces & Comfort.",
             row_count=len(eh.get("rooms", [])),
             time_range=TimeRangeInfo(
@@ -232,22 +380,28 @@ def execute_verified_tool(
             tenant_id=tid,
             start_time=start,
             end_time=ref,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
+            max_rows=spec.max_rows,
             statement_timeout_ms=timeout_ms,
         )
+        occ_rate = _fmt_num(oc.get("deduplicated_occupancy_rate_pct"), "%")
+        lims = ["Backed by simulated POC telemetry only."]
+        if oc.get("truncated"):
+            lims.append(f"Telemetry query was truncated at the {spec.max_rows}-row SQL safety limit.")
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
             data_source=spec.data_source,
             summary=(
-                f"Room-deduplicated occupancy rate is {oc['deduplicated_occupancy_rate_pct']}% "
+                f"Room-deduplicated occupancy rate is {occ_rate} "
                 f"({oc['room_buckets_occupied']}/{oc['room_buckets_observed']} room-buckets occupied) "
                 f"with {oc['total_downtime_gaps']} telemetry downtime gap(s)."
             ),
             evidence=(
                 ToolEvidenceItem(
                     label="Deduplicated Occupancy Rate",
-                    value=f"{oc['deduplicated_occupancy_rate_pct']}%",
+                    value=occ_rate,
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
@@ -262,7 +416,7 @@ def execute_verified_tool(
                 ),
             ),
             unknowns=("Motion/occupancy sensors may not detect stationary occupants.",),
-            limitations=("Backed by simulated POC telemetry only.",),
+            limitations=tuple(lims),
             recommended_next_step="Compare low-occupancy rooms against HVAC/lighting schedules in Energy.",
             row_count=len(oc.get("devices", [])),
             time_range=TimeRangeInfo(
@@ -277,7 +431,8 @@ def execute_verified_tool(
         res = queries.fetch_devices(
             conn,
             tenant_id=tid,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             room_id=args.room_id,  # type: ignore[attr-defined]
             device_type=args.device_type,  # type: ignore[attr-defined]
             freshness=args.freshness,  # type: ignore[attr-defined]
@@ -326,10 +481,18 @@ def execute_verified_tool(
         )
 
     if spec.tool_id == "devices.get_troubleshooting_bundle":
+        resolved_device_id = _resolve_authorized_device_id(
+            conn,
+            auth,
+            device_id=args.device_id,  # type: ignore[attr-defined]
+            device_code=args.device_code,  # type: ignore[attr-defined]
+            statement_timeout_ms=timeout_ms,
+        )
         res = ops_center.fetch_device_troubleshooting(
             conn,
             tenant_id=tid,
-            device_id=args.device_id,  # type: ignore[attr-defined]
+            device_id=resolved_device_id,
+            site_ids=effective_site_ids,
             hours=args.hours,  # type: ignore[attr-defined]
             reference_time=ref,
             freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
@@ -374,10 +537,12 @@ def execute_verified_tool(
         imp = bi_intelligence.fetch_business_impact(
             conn,
             tenant_id=tid,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             hours=args.hours,  # type: ignore[attr-defined]
             reference_time=ref,
             freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
+            include_quarantine=can_see_unattributed_q,
             statement_timeout_ms=timeout_ms,
         )
         ah = imp["asset_health"]
@@ -415,10 +580,19 @@ def execute_verified_tool(
             tenant_id=tid,
             start_time=start,
             end_time=ref,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
+            max_rows=spec.max_rows,
             statement_timeout_ms=timeout_ms,
         )
         eu = en["end_use"]
+        hvac_avg = _fmt_num(eu.get("hvac_avg_power_w"), " W")
+        hvac_peak = _fmt_num(eu.get("hvac_peak_power_w"), " W")
+        light_avg = _fmt_num(eu.get("lighting_avg_power_w"), " W")
+        light_peak = _fmt_num(eu.get("lighting_peak_power_w"), " W")
+        lims = ["Feeder meters and HVAC/lighting end-use loads are kept separate to prevent double-counting."]
+        if en.get("truncated"):
+            lims.append(f"Telemetry query was truncated at the {spec.max_rows}-row SQL safety limit.")
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
@@ -426,7 +600,7 @@ def execute_verified_tool(
             summary=(
                 f"Reset-safe feeder energy totaled {en['total_feeder_energy_kwh']} kWh across "
                 f"{len(en['meters'])} meter(s) ({en['total_counter_resets']} reset(s) handled). "
-                f"Separate end-use averages: HVAC {eu['hvac_avg_power_w']} W, Lighting {eu['lighting_avg_power_w']} W."
+                f"Separate end-use averages: HVAC {hvac_avg}, Lighting {light_avg}."
             ),
             evidence=(
                 ToolEvidenceItem(
@@ -436,12 +610,12 @@ def execute_verified_tool(
                 ),
                 ToolEvidenceItem(
                     label="HVAC Avg / Peak",
-                    value=f"{eu['hvac_avg_power_w']} W / {eu['hvac_peak_power_w']} W",
+                    value=f"{hvac_avg} / {hvac_peak}",
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
                     label="Lighting Avg / Peak",
-                    value=f"{eu['lighting_avg_power_w']} W / {eu['lighting_peak_power_w']} W",
+                    value=f"{light_avg} / {light_peak}",
                     tool_id=spec.tool_id,
                 ),
             ),
@@ -449,7 +623,7 @@ def execute_verified_tool(
                 "Financial utility cost is unknown (tariffs not configured).",
                 "Multi-room operational attribution awaits DEC-SW-06.",
             ),
-            limitations=("Feeder meters and HVAC/lighting end-use loads are kept separate to prevent double-counting.",),
+            limitations=tuple(lims),
             recommended_next_step="Review meter-level consumption in Energy.",
             row_count=len(en["meters"]),
             time_range=TimeRangeInfo(
@@ -464,10 +638,12 @@ def execute_verified_tool(
         imp = bi_intelligence.fetch_business_impact(
             conn,
             tenant_id=tid,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             hours=args.hours,  # type: ignore[attr-defined]
             reference_time=ref,
             freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
+            include_quarantine=can_see_unattributed_q,
             statement_timeout_ms=timeout_ms,
         )
         ws = imp["waste_summary"]
@@ -509,20 +685,25 @@ def execute_verified_tool(
         tr = queries.fetch_trends(
             conn,
             tenant_id=tid,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             hours=args.hours,  # type: ignore[attr-defined]
             reference_time=ref,
             statement_timeout_ms=timeout_ms,
         )
         series = tr["series"]
         latest_pt = series[-1] if series else None
+        latest_feeder = _fmt_num(latest_pt.get("feeder_power_w"), " W") if latest_pt else "Unavailable"
+        lims = ["Capped at 5,000 raw readings per trend request."]
+        if tr.get("truncated"):
+            lims.append("Trend query reached the 5,000-row cap and was truncated.")
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
             data_source=spec.data_source,
             summary=(
                 f"Retrieved {len(series)} trend bucket(s) over {args.hours}h "  # type: ignore[attr-defined]
-                f"(latest feeder load: {latest_pt['feeder_power_w']} W)."
+                f"(latest feeder load: {latest_feeder})."
                 if latest_pt
                 else f"No trend buckets available in the last {args.hours}h."  # type: ignore[attr-defined]
             ),
@@ -530,12 +711,12 @@ def execute_verified_tool(
                 ToolEvidenceItem(label="Buckets Returned", value=str(len(series)), tool_id=spec.tool_id),
                 ToolEvidenceItem(
                     label="Latest Feeder Load",
-                    value=f"{latest_pt['feeder_power_w']} W" if latest_pt else "Unavailable",
+                    value=latest_feeder,
                     tool_id=spec.tool_id,
                 ),
             ),
             unknowns=("Weather normalization is unavailable (no outdoor temperature source).",),
-            limitations=("Capped at 5,000 raw readings per trend request.",),
+            limitations=tuple(lims),
             recommended_next_step="Inspect the power trajectory chart on Home or Energy.",
             row_count=len(series),
             time_range=TimeRangeInfo(
@@ -550,7 +731,8 @@ def execute_verified_tool(
         comm = ops_center.fetch_commissioning_readiness(
             conn,
             tenant_id=tid,
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             reference_time=ref,
             freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
             statement_timeout_ms=timeout_ms,
@@ -594,29 +776,41 @@ def execute_verified_tool(
         ih = metrics.query_ingestion_health(
             conn,
             tenant_id=tid,
+            site_ids=effective_site_ids,
             window_hours=args.hours,  # type: ignore[attr-defined]
             reference_time=ref,
             freshness_threshold_seconds=args.freshness_threshold_seconds,  # type: ignore[attr-defined]
             statement_timeout_ms=timeout_ms,
         )
+        acc_str = _fmt_num(ih.acceptance_rate_pct, "%")
+        rej_str = _fmt_num(ih.rejection_rate_pct, "%")
+        p50_str = _fmt_num(ih.p50_lag_seconds, "s")
+        p95_str = _fmt_num(ih.p95_lag_seconds, "s")
+        max_str = _fmt_num(ih.max_lag_seconds, "s")
+        lims = ["Restricted to data_eng role due to quarantine visibility."]
+        if effective_site_ids is not None:
+            lims.append(
+                "Site-restricted scope: unattributed quarantine payloads (device_id IS NULL) "
+                "are excluded because their site cannot be reliably established."
+            )
         return ToolExecutionResult(
             tool_id=spec.tool_id,
             domain=spec.domain,
             data_source=spec.data_source,
             summary=(
-                f"Pipeline acceptance rate is {ih.acceptance_rate_pct}% "
+                f"Pipeline acceptance rate is {acc_str} "
                 f"({ih.persisted_telemetry_count} persisted, {ih.tenant_or_unattributed_quarantined_count} quarantined); "
-                f"ingestion lag p50={ih.p50_lag_seconds}s, p95={ih.p95_lag_seconds}s."
+                f"ingestion lag p50={p50_str}, p95={p95_str}."
             ),
             evidence=(
                 ToolEvidenceItem(
                     label="Acceptance / Rejection",
-                    value=f"{ih.acceptance_rate_pct}% / {ih.rejection_rate_pct}%",
+                    value=f"{acc_str} / {rej_str}",
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
                     label="Lag p50 / p95 / max",
-                    value=f"{ih.p50_lag_seconds}s / {ih.p95_lag_seconds}s / {ih.max_lag_seconds}s",
+                    value=f"{p50_str} / {p95_str} / {max_str}",
                     tool_id=spec.tool_id,
                 ),
                 ToolEvidenceItem(
@@ -626,9 +820,9 @@ def execute_verified_tool(
                 ),
             ),
             unknowns=(
-                "Originating device/tenant is unknown for malformed payloads stored with device_id IS NULL.",
+                "Originating device/tenant/site is unknown for malformed payloads stored with device_id IS NULL.",
             ),
-            limitations=("Restricted to data_eng role due to unattributed quarantine visibility.",),
+            limitations=tuple(lims),
             recommended_next_step="Inspect rejection reasons in Engineering & Data -> Pipeline & Data Trust.",
             row_count=ih.total_handled_count,
             time_range=TimeRangeInfo(
@@ -647,7 +841,8 @@ def execute_verified_tool(
             start_time=start,
             end_time=ref,
             fmt=args.fmt,  # type: ignore[attr-defined]
-            building_id=args.building_id,  # type: ignore[attr-defined]
+            site_ids=effective_site_ids,
+            building_id=building_id,
             device_type=args.device_type,  # type: ignore[attr-defined]
             limit=args.limit,  # type: ignore[attr-defined]
             statement_timeout_ms=timeout_ms,

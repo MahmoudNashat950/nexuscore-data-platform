@@ -102,16 +102,24 @@ def test_fetch_quarantine_summary_uses_read_only_tx_and_computes_rate():
         side_effect=[Mock(), Mock(), cur_reasons, cur_recent, cur_accepted]
     )
 
-    result = queries.fetch_quarantine_summary(conn, hours=24, limit=10, reference_time=REF_TIME)
+    result = queries.fetch_quarantine_summary(
+        conn, tenant_id=TENANT_ID, hours=24, limit=10, reference_time=REF_TIME
+    )
 
     executed = [c.args[0] for c in conn.execute.call_args_list]
     assert executed[0] == "SET TRANSACTION READ ONLY"
     assert "statement_timeout" in executed[1]
+    assert "d.tenant_id = %s" in executed[2]
     assert result["total_quarantined"] == 4
     assert result["total_accepted"] == 96
     assert result["acceptance_rate_pct"] == 96.0
     assert result["provenance"]["simulated"] is True
     assert result["recent"][0]["quarantine_id"] == str(qid)
+
+    conn_unscoped = _mock_conn()
+    with pytest.raises(ValueError, match="tenant_id is required"):
+        queries.fetch_quarantine_summary(conn_unscoped, hours=24, limit=10, reference_time=REF_TIME)
+    conn_unscoped.execute.assert_not_called()
 
 
 def test_fetch_overview_separates_feeder_and_end_use_and_labels_air_quality():

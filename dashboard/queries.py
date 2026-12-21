@@ -85,49 +85,59 @@ def fetch_hierarchy(
     conn: psycopg.Connection,
     *,
     tenant_id: UUID,
+    site_ids: tuple[UUID, ...] | None = None,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
-    """Fetch tenant-scoped site, building, floor, and room names (read-only)."""
+    """Fetch tenant-scoped (and optionally site-scoped) hierarchy names (read-only)."""
+    site_filter_sites = " AND site_id = ANY(%s)" if site_ids is not None else ""
+    site_filter_buildings = " AND site_id = ANY(%s)" if site_ids is not None else ""
+    site_filter_rooms = " AND site_id = ANY(%s)" if site_ids is not None else ""
+    site_params: tuple[Any, ...] = (tenant_id, list(site_ids)) if site_ids is not None else (tenant_id,)
+
     with _read_only_tx(conn, statement_timeout_ms):
         tenant_row = conn.execute(
             "SELECT tenant_id, name FROM public.tenants WHERE tenant_id = %s",
             (tenant_id,),
         ).fetchone()
         site_rows = conn.execute(
-            """
+            f"""
             SELECT site_id, name, address
             FROM public.sites
-            WHERE tenant_id = %s
+            WHERE tenant_id = %s{site_filter_sites}
             ORDER BY name ASC
             """,
-            (tenant_id,),
+            site_params,
         ).fetchall()
         building_rows = conn.execute(
-            """
+            f"""
             SELECT building_id, site_id, name
             FROM public.buildings
-            WHERE tenant_id = %s
+            WHERE tenant_id = %s{site_filter_buildings}
             ORDER BY name ASC
             """,
-            (tenant_id,),
+            site_params,
         ).fetchall()
         floor_rows = conn.execute(
-            """
-            SELECT floor_id, building_id, name, floor_number
-            FROM public.floors
-            WHERE tenant_id = %s
-            ORDER BY building_id ASC, floor_number ASC
+            f"""
+            SELECT f.floor_id, f.building_id, f.name, f.floor_number
+            FROM public.floors AS f
+            JOIN public.buildings AS b
+              ON b.building_id = f.building_id
+             AND b.tenant_id = f.tenant_id
+             AND b.site_id = f.site_id
+            WHERE f.tenant_id = %s{(' AND b.site_id = ANY(%s)' if site_ids is not None else '')}
+            ORDER BY f.building_id ASC, f.floor_number ASC
             """,
-            (tenant_id,),
+            site_params,
         ).fetchall()
         room_rows = conn.execute(
-            """
+            f"""
             SELECT room_id, site_id, building_id, floor_id, name, room_type
             FROM public.rooms
-            WHERE tenant_id = %s
+            WHERE tenant_id = %s{site_filter_rooms}
             ORDER BY name ASC
             """,
-            (tenant_id,),
+            site_params,
         ).fetchall()
 
     buildings_by_id = {
@@ -178,12 +188,22 @@ def fetch_hierarchy(
 def fetch_quarantine_summary(
     conn: psycopg.Connection,
     *,
+    tenant_id: UUID | None = None,
+    site_ids: tuple[UUID, ...] | None = None,
+    include_unattributed: bool = False,
     hours: int = 24,
     limit: int = 25,
     reference_time: datetime | None = None,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
-    """Summarize quarantine incidents and accepted-event count (read-only)."""
+    """Summarize tenant-scoped (and optionally site-scoped) quarantine incidents (read-only).
+
+    Fails closed if ``tenant_id`` is None so unscoped global quarantine/dedup
+    queries can never execute accidentally. When ``site_ids`` is provided,
+    unattributed payloads (``device_id IS NULL``) are strictly excluded.
+    """
+    if tenant_id is None:
+        raise ValueError("tenant_id is required for quarantine summary queries (fail-closed)")
     window_hours = _require_positive_int("hours", hours, MAX_QUARANTINE_HOURS)
     max_items = _require_positive_int("limit", limit, MAX_QUARANTINE_LIMIT)
     ref_time = (
@@ -194,34 +214,85 @@ def fetch_quarantine_summary(
     since = ref_time - timedelta(hours=window_hours)
 
     with _read_only_tx(conn, statement_timeout_ms):
-        reason_rows = conn.execute(
-            """
-            SELECT rejection_reason, count(*) AS cnt
-            FROM public.telemetry_quarantine
-            WHERE ingested_at >= %s AND ingested_at <= %s
-            GROUP BY rejection_reason
-            ORDER BY cnt DESC, rejection_reason ASC
-            """,
-            (since, ref_time),
-        ).fetchall()
-        recent_rows = conn.execute(
-            """
-            SELECT quarantine_id, event_id, device_id, rejection_reason, ingested_at
-            FROM public.telemetry_quarantine
-            WHERE ingested_at >= %s AND ingested_at <= %s
-            ORDER BY ingested_at DESC, quarantine_id DESC
-            LIMIT %s
-            """,
-            (since, ref_time, max_items),
-        ).fetchall()
-        accepted_row = conn.execute(
-            """
-            SELECT count(*)
-            FROM public.event_deduplication
-            WHERE processed_at >= %s AND processed_at <= %s
-            """,
-            (since, ref_time),
-        ).fetchone()
+        if site_ids is not None:
+            # Site-restricted scope: exclude device_id IS NULL (unattributable to a site).
+            reason_rows = conn.execute(
+                """
+                SELECT q.rejection_reason, count(*) AS cnt
+                FROM public.telemetry_quarantine AS q
+                JOIN public.devices AS d ON d.device_id = q.device_id
+                WHERE q.ingested_at >= %s AND q.ingested_at <= %s
+                  AND d.tenant_id = %s
+                  AND d.site_id = ANY(%s)
+                GROUP BY q.rejection_reason
+                ORDER BY cnt DESC, q.rejection_reason ASC
+                """,
+                (since, ref_time, tenant_id, list(site_ids)),
+            ).fetchall()
+            recent_rows = conn.execute(
+                """
+                SELECT q.quarantine_id, q.event_id, q.device_id, q.rejection_reason, q.ingested_at
+                FROM public.telemetry_quarantine AS q
+                JOIN public.devices AS d ON d.device_id = q.device_id
+                WHERE q.ingested_at >= %s AND q.ingested_at <= %s
+                  AND d.tenant_id = %s
+                  AND d.site_id = ANY(%s)
+                ORDER BY q.ingested_at DESC, q.quarantine_id DESC
+                LIMIT %s
+                """,
+                (since, ref_time, tenant_id, list(site_ids), max_items),
+            ).fetchall()
+            accepted_row = conn.execute(
+                """
+                SELECT count(*)
+                FROM public.event_deduplication AS e
+                JOIN public.devices AS d ON d.device_id = e.device_id
+                WHERE d.tenant_id = %s
+                  AND d.site_id = ANY(%s)
+                  AND e.processed_at >= %s AND e.processed_at <= %s
+                """,
+                (tenant_id, list(site_ids), since, ref_time),
+            ).fetchone()
+        else:
+            q_scope = (
+                "(d.tenant_id = %s OR q.device_id IS NULL)"
+                if include_unattributed
+                else "d.tenant_id = %s"
+            )
+            reason_rows = conn.execute(
+                f"""
+                SELECT q.rejection_reason, count(*) AS cnt
+                FROM public.telemetry_quarantine AS q
+                LEFT JOIN public.devices AS d ON d.device_id = q.device_id
+                WHERE q.ingested_at >= %s AND q.ingested_at <= %s
+                  AND {q_scope}
+                GROUP BY q.rejection_reason
+                ORDER BY cnt DESC, q.rejection_reason ASC
+                """,
+                (since, ref_time, tenant_id),
+            ).fetchall()
+            recent_rows = conn.execute(
+                f"""
+                SELECT q.quarantine_id, q.event_id, q.device_id, q.rejection_reason, q.ingested_at
+                FROM public.telemetry_quarantine AS q
+                LEFT JOIN public.devices AS d ON d.device_id = q.device_id
+                WHERE q.ingested_at >= %s AND q.ingested_at <= %s
+                  AND {q_scope}
+                ORDER BY q.ingested_at DESC, q.quarantine_id DESC
+                LIMIT %s
+                """,
+                (since, ref_time, tenant_id, max_items),
+            ).fetchall()
+            accepted_row = conn.execute(
+                """
+                SELECT count(*)
+                FROM public.event_deduplication AS e
+                JOIN public.devices AS d ON d.device_id = e.device_id
+                WHERE d.tenant_id = %s
+                  AND e.processed_at >= %s AND e.processed_at <= %s
+                """,
+                (tenant_id, since, ref_time),
+            ).fetchone()
 
     total_quarantined = sum(int(row[1]) for row in reason_rows)
     total_accepted = int(accepted_row[0]) if accepted_row else 0
@@ -477,9 +548,12 @@ def fetch_overview(
     tenant_id: UUID,
     reference_time: datetime | None = None,
     freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     device_type: str | None = None,
     quarantine_hours: int = 24,
+    include_quarantine: bool = True,
+    include_unattributed_quarantine: bool = False,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Build executive KPIs, building/room rollups, quarantine summary, and insights."""
@@ -489,7 +563,7 @@ def fetch_overview(
         else datetime.now(UTC)
     )
     hierarchy = fetch_hierarchy(
-        conn, tenant_id=tenant_id, statement_timeout_ms=statement_timeout_ms
+        conn, tenant_id=tenant_id, site_ids=site_ids, statement_timeout_ms=statement_timeout_ms
     )
     rooms_by_id = hierarchy["rooms"]
 
@@ -502,6 +576,7 @@ def fetch_overview(
     latest = query_latest_readings(
         conn,
         tenant_id=tenant_id,
+        site_ids=site_ids,
         building_id=building_id,
         device_type=device_type,
         limit=1000,
@@ -509,13 +584,28 @@ def fetch_overview(
         freshness_threshold_seconds=freshness_threshold_seconds,
         statement_timeout_ms=statement_timeout_ms,
     )
-    quarantine = fetch_quarantine_summary(
-        conn,
-        hours=quarantine_hours,
-        limit=15,
-        reference_time=ref_time,
-        statement_timeout_ms=statement_timeout_ms,
-    )
+    if include_quarantine:
+        quarantine = fetch_quarantine_summary(
+            conn,
+            tenant_id=tenant_id,
+            site_ids=site_ids,
+            include_unattributed=(include_unattributed_quarantine and site_ids is None),
+            hours=quarantine_hours,
+            limit=15,
+            reference_time=ref_time,
+            statement_timeout_ms=statement_timeout_ms,
+        )
+    else:
+        quarantine = {
+            "redacted_for_role": True,
+            "window_hours": quarantine_hours,
+            "total_quarantined": 0,
+            "total_accepted": None,
+            "acceptance_rate_pct": None,
+            "by_reason": [],
+            "recent": [],
+            "provenance": DEMO_PROVENANCE,
+        }
 
     counts = Counter(r.freshness_status for r in latest)
     total_devices = len(latest)
@@ -755,6 +845,7 @@ def fetch_trends(
     tenant_id: UUID,
     hours: int = 2,
     bucket_minutes: int = 5,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     device_type: str | None = None,
     reference_time: datetime | None = None,
@@ -771,7 +862,7 @@ def fetch_trends(
     start_time = end_time - timedelta(hours=window_hours)
 
     hierarchy = fetch_hierarchy(
-        conn, tenant_id=tenant_id, statement_timeout_ms=statement_timeout_ms
+        conn, tenant_id=tenant_id, site_ids=site_ids, statement_timeout_ms=statement_timeout_ms
     )
     rooms_by_id = hierarchy["rooms"]
 
@@ -781,6 +872,7 @@ def fetch_trends(
         page = query_historical_readings(
             conn,
             tenant_id=tenant_id,
+            site_ids=site_ids,
             building_id=building_id,
             device_type=device_type,
             start_time=start_time,
@@ -876,6 +968,7 @@ def fetch_devices(
     conn: psycopg.Connection,
     *,
     tenant_id: UUID,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     room_id: UUID | None = None,
     device_type: str | None = None,
@@ -895,12 +988,13 @@ def fetch_devices(
         else datetime.now(UTC)
     )
     hierarchy = fetch_hierarchy(
-        conn, tenant_id=tenant_id, statement_timeout_ms=statement_timeout_ms
+        conn, tenant_id=tenant_id, site_ids=site_ids, statement_timeout_ms=statement_timeout_ms
     )
     rooms_by_id = hierarchy["rooms"]
     latest = query_latest_readings(
         conn,
         tenant_id=tenant_id,
+        site_ids=site_ids,
         building_id=building_id,
         room_id=room_id,
         device_type=device_type,

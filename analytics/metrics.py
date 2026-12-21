@@ -61,17 +61,19 @@ def query_ingestion_health(
     conn: psycopg.Connection,
     *,
     tenant_id: UUID,
+    site_ids: tuple[UUID, ...] | None = None,
     window_hours: int = 24,
     reference_time: datetime | None = None,
     freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> IngestionHealthReport:
-    """Compute consistent, tenant-scoped ingestion health and data-quality metrics.
+    """Compute consistent, tenant-scoped (and optionally site-scoped) ingestion health metrics.
 
     Note on quarantine scoping: malformed or duplicate-key payloads store
     ``device_id IS NULL`` and therefore cannot be definitively attributed to one
-    tenant. The report counts quarantine rows attributed to ``tenant_id`` devices
-    OR unattributed (``device_id IS NULL``) and labels that field explicitly.
+    tenant or site. When ``site_ids`` is provided, unattributed rows
+    (``device_id IS NULL``) are strictly excluded so site-restricted callers only
+    see quarantine records attributable to authorized sites.
     """
     hours = _require_positive_int("window_hours", window_hours, MAX_WINDOW_HOURS)
     timeout_ms = _require_positive_int("statement_timeout_ms", statement_timeout_ms, 60_000)
@@ -84,6 +86,18 @@ def query_ingestion_health(
         raise ValueError("reference_time must be timezone-aware")
     window_start = ref_time - timedelta(hours=hours)
 
+    site_clause = " AND d.site_id = ANY(%s)" if site_ids is not None else ""
+    lag_params = (
+        (tenant_id, window_start, ref_time, list(site_ids))
+        if site_ids is not None
+        else (tenant_id, window_start, ref_time)
+    )
+    dedup_params = (
+        (tenant_id, window_start, ref_time, list(site_ids))
+        if site_ids is not None
+        else (tenant_id, window_start, ref_time)
+    )
+
     with conn.transaction():
         conn.execute("SET TRANSACTION READ ONLY")
         conn.execute(
@@ -91,7 +105,7 @@ def query_ingestion_health(
             (f"{timeout_ms}ms",),
         )
         lag_row = conn.execute(
-            """
+            f"""
             SELECT
                 count(*)::bigint,
                 percentile_cont(0.50) WITHIN GROUP (
@@ -106,38 +120,55 @@ def query_ingestion_health(
             JOIN public.devices AS d ON d.device_id = t.device_id
             WHERE d.tenant_id = %s
               AND t.timestamp >= %s
-              AND t.timestamp < %s
+              AND t.timestamp < %s{site_clause}
             """,
-            (tenant_id, window_start, ref_time),
+            lag_params,
         ).fetchone()
         dedup_row = conn.execute(
-            """
+            f"""
             SELECT count(*)::bigint
             FROM public.event_deduplication AS e
             JOIN public.devices AS d ON d.device_id = e.device_id
             WHERE d.tenant_id = %s
               AND e.processed_at >= %s
-              AND e.processed_at < %s
+              AND e.processed_at < %s{site_clause}
             """,
-            (tenant_id, window_start, ref_time),
+            dedup_params,
         ).fetchone()
-        reason_rows = conn.execute(
-            """
-            SELECT q.rejection_reason, count(*)::bigint AS cnt
-            FROM public.telemetry_quarantine AS q
-            LEFT JOIN public.devices AS d ON d.device_id = q.device_id
-            WHERE q.ingested_at >= %s
-              AND q.ingested_at < %s
-              AND (q.device_id IS NULL OR d.tenant_id = %s)
-            GROUP BY q.rejection_reason
-            ORDER BY cnt DESC, q.rejection_reason ASC
-            """,
-            (window_start, ref_time, tenant_id),
-        ).fetchall()
+        if site_ids is not None:
+            reason_rows = conn.execute(
+                """
+                SELECT q.rejection_reason, count(*)::bigint AS cnt
+                FROM public.telemetry_quarantine AS q
+                JOIN public.devices AS d ON d.device_id = q.device_id
+                WHERE q.ingested_at >= %s
+                  AND q.ingested_at < %s
+                  AND d.tenant_id = %s
+                  AND d.site_id = ANY(%s)
+                GROUP BY q.rejection_reason
+                ORDER BY cnt DESC, q.rejection_reason ASC
+                """,
+                (window_start, ref_time, tenant_id, list(site_ids)),
+            ).fetchall()
+        else:
+            reason_rows = conn.execute(
+                """
+                SELECT q.rejection_reason, count(*)::bigint AS cnt
+                FROM public.telemetry_quarantine AS q
+                LEFT JOIN public.devices AS d ON d.device_id = q.device_id
+                WHERE q.ingested_at >= %s
+                  AND q.ingested_at < %s
+                  AND (q.device_id IS NULL OR d.tenant_id = %s)
+                GROUP BY q.rejection_reason
+                ORDER BY cnt DESC, q.rejection_reason ASC
+                """,
+                (window_start, ref_time, tenant_id),
+            ).fetchall()
 
     latest = query_latest_readings(
         conn,
         tenant_id=tenant_id,
+        site_ids=site_ids,
         limit=1000,
         reference_time=ref_time,
         freshness_threshold_seconds=freshness_threshold_seconds,

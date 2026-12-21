@@ -94,10 +94,12 @@ def fetch_business_impact(
     conn: psycopg.Connection,
     *,
     tenant_id: UUID,
+    site_ids: tuple[UUID, ...] | None = None,
     building_id: UUID | None = None,
     hours: int = 2,
     reference_time: datetime | None = None,
     freshness_threshold_seconds: float = DEFAULT_FRESHNESS_SECONDS,
+    include_quarantine: bool = True,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Build executive business-impact posture, decision cards, and category rollups."""
@@ -116,25 +118,33 @@ def fetch_business_impact(
     overview = queries.fetch_overview(
         conn,
         tenant_id=tenant_id,
+        site_ids=site_ids,
         building_id=building_id,
         reference_time=ref_time,
         freshness_threshold_seconds=freshness_threshold_seconds,
         quarantine_hours=24,
+        include_quarantine=include_quarantine,
         statement_timeout_ms=statement_timeout_ms,
     )
-    health = query_ingestion_health(
-        conn,
-        tenant_id=tenant_id,
-        window_hours=window_hours,
-        reference_time=ref_time,
-        freshness_threshold_seconds=freshness_threshold_seconds,
-        statement_timeout_ms=statement_timeout_ms,
+    health = (
+        query_ingestion_health(
+            conn,
+            tenant_id=tenant_id,
+            site_ids=site_ids,
+            window_hours=window_hours,
+            reference_time=ref_time,
+            freshness_threshold_seconds=freshness_threshold_seconds,
+            statement_timeout_ms=statement_timeout_ms,
+        )
+        if include_quarantine
+        else None
     )
     energy = query_energy_analytics(
         conn,
         tenant_id=tenant_id,
         start_time=start_time,
         end_time=ref_time,
+        site_ids=site_ids,
         building_id=building_id,
         statement_timeout_ms=statement_timeout_ms,
     )
@@ -144,6 +154,7 @@ def fetch_business_impact(
             tenant_id=tenant_id,
             start_time=start_time,
             end_time=ref_time,
+            site_ids=site_ids,
             building_id=building_id,
             statement_timeout_ms=statement_timeout_ms,
         )
@@ -154,12 +165,14 @@ def fetch_business_impact(
         tenant_id=tenant_id,
         start_time=start_time,
         end_time=ref_time,
+        site_ids=site_ids,
         building_id=building_id,
         statement_timeout_ms=statement_timeout_ms,
     )
     devices_resp = queries.fetch_devices(
         conn,
         tenant_id=tenant_id,
+        site_ids=site_ids,
         building_id=building_id,
         reference_time=ref_time,
         freshness_threshold_seconds=freshness_threshold_seconds,
@@ -376,8 +389,8 @@ def fetch_business_impact(
             }
         )
 
-    q_total = overview["quarantine"]["total_quarantined"]
-    if q_total > 0:
+    q_total = int(overview.get("quarantine", {}).get("total_quarantined", 0)) if include_quarantine else 0
+    if include_quarantine and q_total > 0:
         top_reason = (
             overview["quarantine"]["by_reason"][0]["rejection_reason"]
             if overview["quarantine"]["by_reason"]
@@ -449,19 +462,23 @@ def fetch_business_impact(
                 reverse=True,
             )[:12],
         },
-        "ingestion_health": {
-            "scope": "tenant_wide",
-            "persisted_telemetry_count": health.persisted_telemetry_count,
-            "dedup_processed_count": health.dedup_processed_count,
-            "tenant_or_unattributed_quarantined_count": health.tenant_or_unattributed_quarantined_count,
-            "total_handled_count": health.total_handled_count,
-            "acceptance_rate_pct": health.acceptance_rate_pct,
-            "rejection_rate_pct": health.rejection_rate_pct,
-            "p50_lag_seconds": health.p50_lag_seconds,
-            "p95_lag_seconds": health.p95_lag_seconds,
-            "max_lag_seconds": health.max_lag_seconds,
-            "negative_lag_count": health.negative_lag_count,
-            "fleet_reporting_ratio": health.fleet_reporting_ratio,
-        },
+        "ingestion_health": (
+            {
+                "scope": "site_scoped" if site_ids is not None else "tenant_wide",
+                "persisted_telemetry_count": health.persisted_telemetry_count,
+                "dedup_processed_count": health.dedup_processed_count,
+                "tenant_or_unattributed_quarantined_count": health.tenant_or_unattributed_quarantined_count,
+                "total_handled_count": health.total_handled_count,
+                "acceptance_rate_pct": health.acceptance_rate_pct,
+                "rejection_rate_pct": health.rejection_rate_pct,
+                "p50_lag_seconds": health.p50_lag_seconds,
+                "p95_lag_seconds": health.p95_lag_seconds,
+                "max_lag_seconds": health.max_lag_seconds,
+                "negative_lag_count": health.negative_lag_count,
+                "fleet_reporting_ratio": health.fleet_reporting_ratio,
+            }
+            if health is not None
+            else {"redacted_for_role": True}
+        ),
         "provenance": queries.DEMO_PROVENANCE,
     }

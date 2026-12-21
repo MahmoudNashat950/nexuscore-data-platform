@@ -22,6 +22,7 @@ from agent.registry import ToolRegistry
 
 
 TENANT_ID = uuid4()
+SITE_ID = uuid4()
 
 
 def _auth(role: UserRole) -> TrustedAuthContext:
@@ -29,6 +30,7 @@ def _auth(role: UserRole) -> TrustedAuthContext:
         user_id="test-user",
         role=role,
         tenant_id=TENANT_ID,
+        allowed_site_ids=(SITE_ID,),
         demo_mode=True,
     )
 
@@ -50,22 +52,31 @@ def test_registry_covers_all_seven_domains_with_exact_readiness_counts() -> None
 
 
 def test_strict_extra_forbid_blocks_scope_injection_in_requests_and_tool_args() -> None:
-    with pytest.raises(ValidationError):
-        AgentAskRequest.model_validate({"question": "Status?", "tenant_id": str(uuid4())})
-    with pytest.raises(ValidationError):
-        AgentAskRequest.model_validate({"question": "Status?", "role": "data_eng"})
-    with pytest.raises(ValidationError):
-        AgentAskRequest.model_validate({"question": "   \x00\x07  "})
+    for injected_req in (
+        {"question": "Status?", "tenant_id": str(uuid4())},
+        {"question": "Status?", "role": "data_eng"},
+        {"question": "Status?", "allow_all_sites": True},
+        {"question": "Status?", "allowed_site_ids": [str(uuid4())]},
+        {"question": "   \x00\x07  "},
+    ):
+        with pytest.raises(ValidationError):
+            AgentAskRequest.model_validate(injected_req)
 
     reg = ToolRegistry()
-    with pytest.raises(ValidationError):
-        reg.validate_args("ops.get_building_status", {"tenant_id": str(uuid4())})
-    with pytest.raises(ValidationError):
-        reg.validate_args("devices.list_fleet_status", {"sql": "SELECT * FROM users"})
-    with pytest.raises(ValidationError):
-        reg.validate_args("reports.prepare_bounded_export", {"hours": 9999})
-    with pytest.raises(ValidationError):
-        reg.validate_args("reports.prepare_bounded_export", {"limit": 5001})
+    for tool_id, bad_args in (
+        ("ops.get_building_status", {"tenant_id": str(uuid4())}),
+        ("ops.get_building_status", {"allow_all_sites": True}),
+        ("ops.get_building_status", {"allowed_site_ids": [str(uuid4())]}),
+        ("ops.get_building_status", {"role": "data_eng"}),
+        ("devices.list_fleet_status", {"sql": "SELECT * FROM users"}),
+        ("devices.list_fleet_status", {"allow_all_sites": True}),
+        ("reports.get_pipeline_health", {"allow_all_sites": True}),
+        ("reports.get_pipeline_health", {"tenant_id": str(uuid4())}),
+        ("reports.prepare_bounded_export", {"hours": 9999}),
+        ("reports.prepare_bounded_export", {"limit": 5001}),
+    ):
+        with pytest.raises(ValidationError):
+            reg.validate_args(tool_id, bad_args)
 
     valid = reg.validate_args("ops.get_building_status", {"hours": 6})
     assert valid.hours == 6  # type: ignore[attr-defined]

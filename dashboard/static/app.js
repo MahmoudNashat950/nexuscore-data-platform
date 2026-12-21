@@ -25,7 +25,7 @@
     },
     ask: {
       title: "Ask NexusCore",
-      subtitle: "Business questions answered from verified read-only building data (Demo Preview)",
+      subtitle: "Evidence-grounded operational answers from verified read-only building telemetry (Simulated Demo)",
     },
     "eng-trust": {
       title: "Pipeline & Data Trust",
@@ -63,6 +63,10 @@
     selectedRoomId: "",
     aiCategory: "",
     selectedQuestionId: "exec-readiness-posture",
+    askQuestion: "",
+    askLoading: false,
+    askError: "",
+    askResponse: null,
     aiPreview: null,
     aiLoading: false,
     drawerDeviceId: null,
@@ -1854,7 +1858,347 @@
     `;
   }
 
-  /* ---- 9. AI ASSISTANT EXPERIENCE (Preserved under Ask NexusCore & Engineering) ---- */
+  /* ---- 9A. ASK NEXUSCORE — STRUCTURED OPERATIONAL DECISION ASSISTANT (Increment 3.3) ---- */
+  const ASK_SUGGESTED_QUESTIONS = [
+    {
+      label: "Operating Status",
+      question: "Is the building operating normally?",
+    },
+    {
+      label: "Priority Attention",
+      question: "What needs my attention?",
+    },
+    {
+      label: "Top Issue",
+      question: "What is the most important current issue?",
+    },
+    {
+      label: "Alert Evidence",
+      question: "Why did this alert appear?",
+    },
+    {
+      label: "Next Action",
+      question: "What should I do next?",
+    },
+    {
+      label: "Data Limits",
+      question: "What information is unavailable?",
+    },
+  ];
+
+  function classifyAskStatusBadge(resp) {
+    const status = resp && resp.answer_status;
+    const abstentions = (resp && resp.abstentions) || [];
+    if (status === "answered") {
+      return { label: "Answered", cls: "badge-emerald" };
+    }
+    if (status === "partial_answer") {
+      return { label: "Partial", cls: "badge-amber" };
+    }
+    if (
+      status === "abstained_missing_data" &&
+      abstentions.some((a) => a.category === "clarification_required")
+    ) {
+      return { label: "Clarification Required", cls: "badge-violet" };
+    }
+    return { label: "Insufficient Evidence", cls: "badge-rose" };
+  }
+
+  async function submitAskQuestion(rawQuestion) {
+    const cleaned = String(rawQuestion || "").trim();
+    if (!cleaned) {
+      state.askError = "Please enter an operational question or select one of the suggested questions above.";
+      if (state.activeView === "ask") renderActiveView();
+      return;
+    }
+    state.askQuestion = cleaned;
+    state.askLoading = true;
+    state.askError = "";
+    if (state.activeView === "ask") renderActiveView();
+
+    const body = {
+      question: cleaned,
+      hours: Number(state.hours) || 2,
+      freshness_threshold_seconds: Number(state.threshold) || 30,
+    };
+    if (state.buildingId) body.building_id = state.buildingId;
+
+    try {
+      const res = await fetch("/api/demo/agent/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      state.askResponse = data;
+      state.askError = "";
+    } catch (err) {
+      state.askError = `Could not retrieve an operational answer right now (${err.message}).`;
+    } finally {
+      state.askLoading = false;
+      if (state.activeView === "ask") renderActiveView();
+    }
+  }
+
+  function renderAskNexusCore(targetEl) {
+    const el = targetEl || document.getElementById("view-ask");
+    if (!el) return;
+
+    const bSel = document.getElementById("buildingFilter");
+    const scopeLabel =
+      state.buildingId && bSel && bSel.selectedOptions && bSel.selectedOptions[0]
+        ? bSel.selectedOptions[0].textContent
+        : "All Demo Buildings (Main Campus)";
+
+    const chipsHtml = ASK_SUGGESTED_QUESTIONS.map(
+      (item) => `
+      <button type="button" class="ask-chip ${
+        state.askQuestion === item.question ? "active" : ""
+      }" data-ask-question="${esc(item.question)}" ${state.askLoading ? "disabled" : ""}>
+        <span class="ask-chip-tag">${esc(item.label)}</span>
+        <span class="ask-chip-text">${esc(item.question)}</span>
+      </button>
+    `
+    ).join("");
+
+    let resultHtml = "";
+    if (state.askLoading) {
+      resultHtml = `
+        <div class="card ask-state-card">
+          <div class="ask-loading-row">
+            <span class="badge badge-cyan">Checking telemetry</span>
+            <span>Evaluating verified read-only simulated building data for "${esc(state.askQuestion)}"…</span>
+          </div>
+        </div>
+      `;
+    } else if (state.askError) {
+      resultHtml = `
+        <div class="card ask-state-card">
+          <div class="callout warn" style="margin-bottom:12px;">
+            <strong>Unable to complete request:</strong> ${esc(state.askError)}
+          </div>
+          <button type="button" class="btn btn-primary" id="askRetryBtn">Try again</button>
+        </div>
+      `;
+    } else if (!state.askResponse) {
+      resultHtml = `
+        <div class="card ask-state-card">
+          <div class="empty-state" style="padding:22px 12px;">
+            <strong>Ask an operational question</strong><br/>
+            Choose a common question above or type your own question about building status, active alerts, energy use, room comfort, occupancy, or device health.
+          </div>
+        </div>
+      `;
+    } else {
+      const r = state.askResponse;
+      const badge = classifyAskStatusBadge(r);
+      const freshness = r.data_freshness;
+      const freshnessText = freshness
+        ? `${freshness.reporting_devices}/${freshness.total_devices} devices reporting (${freshness.silent_devices} silent · ${freshness.freshness_sla_seconds}s SLA)`
+        : "Point-in-time / summary scope";
+      const evidenceItems = r.evidence || [];
+      const unknowns = r.unknowns || [];
+      const limitations = r.limitations || [];
+      const abstentions = r.abstentions || [];
+      const sources = r.sources || [];
+
+      const nextActionText = r.recommended_next_step || "";
+      const jumpTarget =
+        nextActionText.toLowerCase().includes("device") ||
+        nextActionText.toLowerCase().includes("handover")
+          ? { view: "devices", label: "Open Devices & Handover" }
+          : nextActionText.toLowerCase().includes("energy")
+          ? { view: "energy", label: "Open Energy" }
+          : nextActionText.toLowerCase().includes("space") ||
+            nextActionText.toLowerCase().includes("comfort")
+          ? { view: "spaces", label: "Open Spaces & Comfort" }
+          : { view: "actions", label: "Open Actions" };
+
+      resultHtml = `
+        <article class="card ask-result-card">
+          <div class="ask-result-header">
+            <div class="ask-status-group">
+              <span class="badge ${badge.cls}">${esc(badge.label)}</span>
+              <span class="badge badge-slate">Simulated Demo · Zero LLM</span>
+            </div>
+            <div class="ask-timestamp muted">
+              Checked ${esc(fmtTimeShort(r.generated_at))} · ${esc(freshnessText)}
+            </div>
+          </div>
+
+          <div class="ask-question-echo">Question: "${esc(state.askQuestion)}"</div>
+          <div class="ask-direct-answer">${esc(r.direct_answer)}</div>
+
+          ${
+            nextActionText
+              ? `
+            <div class="ask-next-step">
+              <div>
+                <div class="ask-section-label">Recommended Next Step</div>
+                <div>${esc(nextActionText)}</div>
+              </div>
+              <button type="button" class="btn btn-secondary ask-jump-btn" data-jump-view="${esc(
+                jumpTarget.view
+              )}">${esc(jumpTarget.label)}</button>
+            </div>
+          `
+              : ""
+          }
+
+          ${
+            evidenceItems.length
+              ? `
+            <div class="ask-section">
+              <div class="ask-section-label">Supporting Evidence</div>
+              <div class="evidence-grid">
+                ${evidenceItems
+                  .map(
+                    (ev) => `
+                  <div class="evidence-tile">
+                    <div class="evidence-label">${esc(ev.label)}</div>
+                    <div class="evidence-value">${esc(ev.value)}</div>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `
+              : ""
+          }
+
+          <div class="ask-limits-grid">
+            ${
+              abstentions.length
+                ? `
+              <div class="callout warn">
+                <strong>Unavailable or Unanswered Scope:</strong>
+                <ul class="ask-bullet-list">
+                  ${abstentions.map((a) => `<li>${esc(a.reason)}</li>`).join("")}
+                </ul>
+              </div>
+            `
+                : ""
+            }
+            <div class="callout slate">
+              <strong>What Is Unknown &amp; Data Limitations:</strong>
+              <ul class="ask-bullet-list">
+                ${unknowns.map((u) => `<li>${esc(u)}</li>`).join("")}
+                ${limitations.map((l) => `<li>${esc(l)}</li>`).join("")}
+              </ul>
+            </div>
+          </div>
+
+          <details class="ask-tech-details">
+            <summary>Technical details (sources, time window &amp; execution mode)</summary>
+            <div class="ask-tech-body">
+              <div><strong>Execution mode:</strong> <code>${esc(r.execution_mode)}</code> · <strong>LLM used:</strong> <code>${esc(
+                String(r.llm_used)
+              )}</code></div>
+              ${
+                r.time_range
+                  ? `<div><strong>Time window:</strong> ${esc(fmtTimeShort(r.time_range.start))} → ${esc(
+                      fmtTimeShort(r.time_range.end)
+                    )} (${esc(String(r.time_range.window_hours))}h)</div>`
+                  : ""
+              }
+              <div><strong>Sources consulted (${sources.length}):</strong>
+                ${
+                  sources.length
+                    ? `<ul class="ask-bullet-list">${sources
+                        .map(
+                          (s) =>
+                            `<li><code>${esc(s.tool_id)}</code> — ${esc(s.status)} (source: <code>${esc(
+                              s.data_source
+                            )}</code>${s.row_count != null ? `, rows: ${esc(String(s.row_count))}` : ""})</li>`
+                        )
+                        .join("")}</ul>`
+                    : "None (abstained or clarification required before querying)."
+                }
+              </div>
+            </div>
+          </details>
+        </article>
+      `;
+    }
+
+    el.innerHTML = `
+      <div class="home-canvas ask-canvas">
+        <div class="callout amber ask-demo-notice">
+          <strong>Simulated Demo Data · Deterministic Assistant (No LLM):</strong>
+          Answers are computed from verified read-only simulated telemetry for <strong>${esc(
+            scopeLabel
+          )}</strong> (last ${esc(String(state.hours))}h). Hardware failure prediction, utility tariffs, and external CRM/ERP data are not connected.
+        </div>
+
+        <article class="card ask-input-card">
+          <form id="askForm" class="ask-form" novalidate>
+            <label for="askQuestionInput" class="ask-section-label">Ask an operational question</label>
+            <div class="ask-input-row">
+              <input
+                type="text"
+                id="askQuestionInput"
+                class="ask-input"
+                maxlength="500"
+                placeholder="e.g., Is the building operating normally? or What needs my attention?"
+                value="${esc(state.askQuestion)}"
+                ${state.askLoading ? "disabled" : ""}
+              />
+              <button type="submit" class="btn btn-primary" id="askSubmitBtn" ${
+                state.askLoading ? "disabled" : ""
+              }>${state.askLoading ? "Checking…" : "Ask"}</button>
+              ${
+                state.askResponse || state.askQuestion
+                  ? `<button type="button" class="btn btn-secondary" id="askClearBtn" ${
+                      state.askLoading ? "disabled" : ""
+                    }>Clear</button>`
+                  : ""
+              }
+            </div>
+          </form>
+
+          <div class="ask-section-label" style="margin-top:14px;">Common Operator Questions</div>
+          <div class="ask-chips-grid">${chipsHtml}</div>
+        </article>
+
+        ${resultHtml}
+      </div>
+    `;
+
+    const form = el.querySelector("#askForm");
+    if (form) {
+      form.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const input = el.querySelector("#askQuestionInput");
+        submitAskQuestion(input ? input.value : "");
+      });
+    }
+    const clearBtn = el.querySelector("#askClearBtn");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        state.askQuestion = "";
+        state.askResponse = null;
+        state.askError = "";
+        renderAskNexusCore(el);
+      });
+    }
+    const retryBtn = el.querySelector("#askRetryBtn");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", () => submitAskQuestion(state.askQuestion));
+    }
+    el.querySelectorAll("[data-ask-question]").forEach((btn) => {
+      btn.addEventListener("click", () => submitAskQuestion(btn.getAttribute("data-ask-question")));
+    });
+    el.querySelectorAll("[data-jump-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setActiveView(btn.getAttribute("data-jump-view")));
+    });
+  }
+
+  /* ---- 9B. AI ASSISTANT EXPERIENCE (Preserved under Engineering -> System & AI Contracts) ---- */
   function renderAi(targetEl) {
     const el =
       targetEl ||
@@ -2095,7 +2439,7 @@
       energy: renderEnergy,
       spaces: renderSpacesWrapper,
       devices: renderDevicesWrapper,
-      ask: () => renderAi(document.getElementById("view-ask")),
+      ask: () => renderAskNexusCore(document.getElementById("view-ask")),
       "eng-trust": () => renderQuality(document.getElementById("view-eng-trust")),
       "eng-export": () => renderQuality(document.getElementById("view-eng-export")),
       "eng-contracts": () => renderAi(document.getElementById("view-eng-contracts")),
