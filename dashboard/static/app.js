@@ -67,6 +67,9 @@
     askLoading: false,
     askError: "",
     askResponse: null,
+    refreshSeq: 0,
+    lastScopeKey: "",
+    aiPreviewSeq: 0,
     aiPreview: null,
     aiLoading: false,
     drawerDeviceId: null,
@@ -389,9 +392,9 @@
         const total = fleet ? fleet.total : 0;
         const combined = stale + never + clock;
         const parts = [];
-        if (stale > 0) parts.push(`${stale} stopped reporting (stale)`);
-        if (never > 0) parts.push(`${never} never connected (never_seen)`);
-        if (clock > 0) parts.push(`${clock} clock mismatch (future timestamp)`);
+        if (stale > 0) parts.push(`${stale} stopped reporting`);
+        if (never > 0) parts.push(`${never} never connected`);
+        if (clock > 0) parts.push(`${clock} clock synchronization issue(s)`);
         const whatText = fleet
           ? `${combined} of ${total} provisioned devices are not reporting normally: ${parts.join(", ")}.`
           : d.business_impact;
@@ -520,6 +523,22 @@
     return { items: enriched, usingFallback };
   }
 
+  function humanizeOperatorCopy(text) {
+    if (!text) return "";
+    return String(text)
+      .replace(/Building Operations and Energy Intelligence/gi, "Spaces & Comfort and Energy")
+      .replace(/Data Quality & Reliability/gi, "Pipeline & Data Trust")
+      .replace(/Indoor Environment/gi, "Spaces & Comfort")
+      .replace(/Asset Health/gi, "Devices & Handover")
+      .replace(/\bnever_seen\b/g, "Never connected")
+      .replace(/\bclock_anomaly\b/g, "Clock synchronization issue")
+      .replace(/\bpublic\.telemetry\b/g, "building telemetry")
+      .replace(/\bpublic\.devices\b/g, "registered devices")
+      .replace(/\bPOC telemetry\b/gi, "simulated demo telemetry")
+      .replace(/\bPOC data\b/gi, "simulated demo data")
+      .replace(/\bPOC inventory\b/gi, "simulated demo inventory");
+  }
+
   function renderActionDetailCard(item) {
     const attrs = [
       `data-goto="${esc(item.goto)}"`,
@@ -536,46 +555,42 @@
         ? `<span class="badge badge-amber num">${fmtKw(item.quantified_load_w)} measured load</span>`
         : "";
 
+    const whatClean = humanizeOperatorCopy(item.whatHappened);
+    const whyClean = humanizeOperatorCopy(item.whyItMatters);
+    const showWhy = whyClean && whyClean.toLowerCase() !== whatClean.toLowerCase();
+    const nextClean = humanizeOperatorCopy(item.nextStep);
+    const whereClean = humanizeOperatorCopy(item.where);
+    const unknownClean = humanizeOperatorCopy(item.unknown);
+
     return `
       <article class="action-detail-card sev-${esc(item.severity || "medium")} ${item.isNotice ? "notice-card" : ""}">
         <div class="action-card-header">
-          <div>
+          <div class="action-header-copy">
             <div class="action-card-badges">
               ${sevBadge(item.severity || "medium")}
               <span class="badge ${esc(item.classificationBadge)}">${esc(item.classification)}</span>
               ${loadBadge}
             </div>
-            <h3 class="action-card-title">${esc(item.plainTitle)}</h3>
+            <h3 class="action-card-title">${esc(humanizeOperatorCopy(item.plainTitle))}</h3>
+            <div class="action-location-line"><span class="muted">Location:</span> ${esc(whereClean)}</div>
           </div>
           <button type="button" class="btn ${item.isNotice ? "btn-secondary" : "btn-primary"}" ${attrs}>${esc(item.ctaLabel)}</button>
         </div>
 
-        <div class="action-facts-grid">
-          <div class="action-fact-cell">
-            <div class="action-fact-label">1. What happened</div>
-            <div>${esc(item.whatHappened)}</div>
-          </div>
-          <div class="action-fact-cell">
-            <div class="action-fact-label">2. Where</div>
-            <div>${esc(item.where)}</div>
-          </div>
-          <div class="action-fact-cell">
-            <div class="action-fact-label">3. Why it matters</div>
-            <div>${esc(item.whyItMatters)}</div>
-          </div>
-          <div class="action-fact-cell">
-            <div class="action-fact-label">4. What should happen next</div>
-            <div>${esc(item.nextStep)}</div>
-          </div>
-          <div class="action-fact-cell full-span unknown-cell">
-            <div class="action-fact-label">5. What remains unknown</div>
-            <div>${esc(item.unknown)}</div>
+        <div class="action-body-clean">
+          <p class="action-summary-line">
+            ${esc(whatClean)}${showWhy ? ` <span class="muted">${esc(whyClean)}</span>` : ""}
+          </p>
+          <div class="action-next-bar">
+            <span class="action-next-label">Next step</span>
+            <span>${esc(nextClean)}</span>
           </div>
         </div>
 
         <details class="evidence-disclosure">
-          <summary>View supporting evidence &amp; technical details</summary>
+          <summary>Supporting evidence, unknowns &amp; technical details</summary>
           <div class="evidence-disclosure-body">
+            <div class="disclosure-unknown"><strong>What remains unknown:</strong> ${esc(unknownClean)}</div>
             ${(item.technicalDetails || []).map((line) => `<div>• ${esc(line)}</div>`).join("")}
           </div>
         </details>
@@ -636,7 +651,7 @@
     };
   }
 
-  /* ---- 1. REDESIGNED HOME (Phase 1 Implementation) ---- */
+  /* ---- 1. OPERATIONS CENTER / HOME (Phase 2 Redesign — BuildingPulseRibbon) ---- */
   function renderHome() {
     const el = document.getElementById("view-home");
     const ov = state.data.overview;
@@ -656,101 +671,127 @@
     const clockDevs = fleet ? fleet.clock_anomaly : 0;
     const silentDevs = staleDevs + neverDevs + clockDevs;
 
-    const decisions = imp && Array.isArray(imp.decisions) ? imp.decisions : [];
-    const fallbackInsights =
-      !decisions.length && ov && Array.isArray(ov.insights)
-        ? ov.insights.map((ins) => ({
-            id: ins.id,
-            severity: ins.severity === "high" ? "high" : ins.severity === "medium" ? "medium" : "info",
-            title: ins.title,
-            business_impact: ins.summary,
-            evidence: (ins.examples || []).join(", ") || "See detailed view for verified readings.",
-            recommended_action: ins.recommended_action,
-          }))
-        : [];
-    const activeItems = decisions.length ? decisions : fallbackInsights;
-    const topIssue = activeItems.length ? activeItems[0] : null;
-    const hasAttention = activeItems.length > 0 || silentDevs > 0;
+    // Normalized prioritized items (shared with Actions Center for single source of truth)
+    const { items: allNormalized } = _normalizeActionsList();
+    const operationalNormalized = allNormalized.filter((i) => !i.isNotice);
+    const prioritizedItems = operationalNormalized.length ? operationalNormalized : allNormalized;
+    const topIssue = prioritizedItems.length ? prioritizedItems[0] : null;
+    const nextDistinctActions = prioritizedItems.slice(1, 3);
+    const hasAttention = prioritizedItems.length > 0 || silentDevs > 0;
 
-    // Plain-language status sentence (zero unexplained 0-100 score)
+    // Segmented fleet coverage percentages (only from verified overview.fleet counts)
+    const pct = (n) => (totalDevs > 0 ? ((n / totalDevs) * 100).toFixed(2) : "0");
+    const coverageBarHtml =
+      totalDevs > 0
+        ? `
+        <div class="pulse-coverage-wrap">
+          <div class="pulse-coverage-meta">
+            <span class="pulse-coverage-label">Telemetry Coverage</span>
+            <span class="pulse-coverage-counts num">
+              <span class="cov-item"><i class="cov-dot cov-fresh"></i>${freshDevs} live</span>
+              ${staleDevs ? `<span class="cov-item"><i class="cov-dot cov-stale"></i>${staleDevs} stale</span>` : ""}
+              ${neverDevs ? `<span class="cov-item"><i class="cov-dot cov-never"></i>${neverDevs} never connected</span>` : ""}
+              ${clockDevs ? `<span class="cov-item"><i class="cov-dot cov-clock"></i>${clockDevs} clock sync issue</span>` : ""}
+            </span>
+          </div>
+          <div class="pulse-bar" role="img" aria-label="${freshDevs} live, ${staleDevs} stale, ${neverDevs} never connected, ${clockDevs} clock synchronization issues out of ${totalDevs} devices">
+            ${freshDevs ? `<span class="pulse-seg seg-fresh" style="width:${pct(freshDevs)}%"></span>` : ""}
+            ${staleDevs ? `<span class="pulse-seg seg-stale" style="width:${pct(staleDevs)}%"></span>` : ""}
+            ${neverDevs ? `<span class="pulse-seg seg-never" style="width:${pct(neverDevs)}%"></span>` : ""}
+            ${clockDevs ? `<span class="pulse-seg seg-clock" style="width:${pct(clockDevs)}%"></span>` : ""}
+          </div>
+        </div>
+      `
+        : `<div class="muted" style="font-size:12.5px;">Fleet coverage data is currently unavailable.</div>`;
+
+    // Interactive Building A / B scope summaries (strictly from verified overview.buildings)
+    const buildingsList = (ov && Array.isArray(ov.buildings) ? ov.buildings : []).slice(0, 4);
+    const buildingsStripHtml = buildingsList.length
+      ? `
+        <div class="pulse-buildings" role="group" aria-label="Building Status Summaries">
+          ${buildingsList
+            .map((b) => {
+              const isSelected = state.buildingId === b.building_id;
+              const bSilent = (b.stale_count || 0) + (b.never_seen_count || 0);
+              const powerStr =
+                b.feeder_power_w !== null && b.feeder_power_w !== undefined
+                  ? fmtKw(b.feeder_power_w)
+                  : "Power unavailable";
+              const tempStr =
+                b.avg_temperature_c !== null && b.avg_temperature_c !== undefined
+                  ? `${fmtNum(b.avg_temperature_c, "°C", 1)} avg`
+                  : "Temp unavailable";
+              return `
+                <button type="button" class="building-chip ${isSelected ? "active" : ""}" data-select-building="${esc(b.building_id)}" aria-pressed="${isSelected ? "true" : "false"}">
+                  <div class="building-chip-top">
+                    <span class="building-chip-name">${esc(b.building_name)}</span>
+                    <span class="badge ${bSilent > 0 ? "badge-amber" : "badge-emerald"} num">${b.fresh_count}/${b.device_count} live</span>
+                  </div>
+                  <div class="building-chip-metrics num">
+                    <span>${esc(powerStr)}</span>
+                    <span class="muted">·</span>
+                    <span>${esc(tempStr)}</span>
+                  </div>
+                </button>
+              `;
+            })
+            .join("")}
+          ${
+            state.buildingId
+              ? `<button type="button" class="building-chip building-chip-reset" data-select-building="">Show all buildings</button>`
+              : ""
+          }
+        </div>
+      `
+      : "";
+
     const summaryParts = [];
     if (fleet) {
-      summaryParts.push(`<strong>${freshDevs} of ${totalDevs} devices</strong> are reporting normally.`);
+      summaryParts.push(`<strong>${freshDevs} of ${totalDevs} devices</strong> reporting live.`);
     }
     if (imp && imp.thermal_summary && imp.thermal_summary.server_exceedance_count > 0) {
       summaryParts.push(
-        `<strong>${imp.thermal_summary.server_exceedance_count} server room(s)</strong> are above 22.0°C.`
+        `<strong>${imp.thermal_summary.server_exceedance_count} server room(s)</strong> above 22.0°C.`
       );
     }
     if (imp && imp.waste_summary && imp.waste_summary.affected_rooms_count > 0) {
       summaryParts.push(
-        `<strong>${imp.waste_summary.affected_rooms_count} empty room(s)</strong> are drawing active HVAC/lighting load.`
+        `<strong>${imp.waste_summary.affected_rooms_count} empty room(s)</strong> drawing active load.`
       );
     }
     if (silentDevs > 0) {
-      summaryParts.push(`<strong>${silentDevs} device(s)</strong> are not reporting (current status unknown).`);
+      summaryParts.push(`<strong>${silentDevs} device(s)</strong> not reporting (status unknown).`);
     }
     if (!hasAttention) {
       summaryParts.push("No urgent thermal, energy, or reporting issues are active right now.");
     }
 
-    const statusHtml = `
-      <section class="card status-hero ${hasAttention ? "state-attention" : "state-normal"}">
-        <div>
-          <div class="status-title-row">
-            <span class="status-dot-ring" aria-hidden="true"></span>
-            <h2 class="status-headline">${hasAttention ? "Operating With Attention Needed" : "Operating Normally"}</h2>
+    // 1. Signature BuildingPulseRibbon
+    const pulseRibbonHtml = `
+      <section class="card pulse-ribbon ${hasAttention ? "state-attention" : "state-normal"}" aria-label="Building Operating Posture">
+        <div class="pulse-ribbon-top">
+          <div>
+            <div class="status-title-row">
+              <span class="status-dot-ring" aria-hidden="true"></span>
+              <h2 class="status-headline">${hasAttention ? "Operating With Attention Needed" : "Operating Normally"}</h2>
+            </div>
+            <p class="status-summary">${summaryParts.join(" ")}</p>
           </div>
-          <p class="status-summary">${summaryParts.join(" ")}</p>
+          <button type="button" class="btn btn-secondary" data-goto="actions">
+            ${allNormalized.length ? `All ${allNormalized.length} action(s) →` : "Open Actions →"}
+          </button>
         </div>
-        <button type="button" class="btn btn-secondary" data-goto="actions">
-          ${activeItems.length ? `View all ${activeItems.length} issue(s) →` : "View action center →"}
-        </button>
+        ${coverageBarHtml}
+        ${buildingsStripHtml}
       </section>
     `;
 
-    // Single Highest-Priority Issue Spotlight
-    let spotlightHtml = "";
-    if (topIssue) {
-      const meta = _plainDecisionMeta(topIssue);
-      const sev = topIssue.severity || "medium";
-      const sevClass = sev === "critical" ? "" : sev === "high" ? "sev-high" : "sev-medium";
-      const dataAttrs = [
-        `data-goto="${esc(meta.goto)}"`,
-        meta.subTab ? `data-subtab="${esc(meta.subTab)}"` : "",
-        meta.freshness ? `data-set-freshness="${esc(meta.freshness)}"` : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
-      spotlightHtml = `
-        <section class="card priority-spotlight ${sevClass}">
-          <div>
-            <div class="spotlight-kicker">Highest Priority Right Now · ${esc(sev).toUpperCase()}</div>
-            <h2 class="spotlight-title">${esc(meta.title)}</h2>
-            <div class="spotlight-meta">
-              <strong>Observed:</strong> ${esc(topIssue.evidence || topIssue.business_impact)}<br />
-              <strong>Next step:</strong> ${esc(topIssue.recommended_action)}
-            </div>
-          </div>
-          <button type="button" class="btn btn-primary" ${dataAttrs}>${esc(meta.ctaLabel)}</button>
-        </section>
-      `;
-    } else {
-      spotlightHtml = `
-        <section class="card" style="border-left:4px solid var(--emerald);">
-          <div class="spotlight-kicker" style="color:#6ee7b7;">All Clear Right Now</div>
-          <h2 class="spotlight-title">No urgent building issues detected</h2>
-          <div class="spotlight-meta">All monitored simulated devices and rooms are within configured thresholds.</div>
-        </section>
-      `;
-    }
-
-    // Maximum 3 Meaningful KPIs
+    // 2. Balanced 3-KPI Strip
     const feederPowerText = ov ? fmtKw(ov.energy.feeder_power_w) : "Unavailable";
     const feederSub =
       imp && imp.energy
-        ? `${fmtNum(imp.energy.total_feeder_energy_kwh, " kWh", 1)} used in last ${state.hours}h (simulated)`
-        : `Live main meter demand (last ${state.hours}h)`;
+        ? `${fmtNum(imp.energy.total_feeder_energy_kwh, " kWh", 1)} over last ${state.hours}h (simulated)`
+        : `Main building meter demand (last ${state.hours}h)`;
 
     const wastePowerText =
       imp && imp.waste_summary ? fmtKw(imp.waste_summary.total_avoidable_load_w) : "Unavailable";
@@ -760,87 +801,151 @@
         : "Detailed impact feed temporarily unavailable";
 
     const silentText = fleet ? `${silentDevs} of ${totalDevs}` : "Unavailable";
+    const silentParts = [];
+    if (staleDevs) silentParts.push(`${staleDevs} stale`);
+    if (neverDevs) silentParts.push(`${neverDevs} never connected`);
+    if (clockDevs) silentParts.push(`${clockDevs} clock sync issue`);
     const silentSub = fleet
-      ? `${staleDevs} stopped reporting · ${neverDevs} never connected${clockDevs ? ` · ${clockDevs} clock mismatch` : ""} (status unknown)`
+      ? (silentParts.length ? `${silentParts.join(" · ")} (status unknown)` : "All registered devices reporting live")
       : "Fleet feed temporarily unavailable";
 
     const kpisHtml = `
       <section class="kpi-3" aria-label="Key Building Indicators">
         <article class="card kpi-card">
           <div class="kpi-label">Current Power Demand</div>
-          <div class="kpi-value text-cyan">${esc(feederPowerText)}</div>
+          <div class="kpi-value text-cyan num">${esc(feederPowerText)}</div>
           <div class="kpi-sub">${esc(feederSub)}</div>
         </article>
         <article class="card kpi-card">
           <div class="kpi-label">Energy Used in Empty Rooms</div>
-          <div class="kpi-value ${imp && imp.waste_summary && imp.waste_summary.total_avoidable_load_w > 0 ? "text-amber" : "text-emerald"}">${esc(wastePowerText)}</div>
+          <div class="kpi-value num ${imp && imp.waste_summary && imp.waste_summary.total_avoidable_load_w > 0 ? "text-amber" : "text-emerald"}">${esc(wastePowerText)}</div>
           <div class="kpi-sub">${esc(wasteSub)}</div>
         </article>
         <article class="card kpi-card">
           <div class="kpi-label">Devices Not Reporting</div>
-          <div class="kpi-value ${silentDevs > 0 ? "text-rose" : "text-emerald"}">${esc(silentText)}</div>
+          <div class="kpi-value num ${silentDevs > 0 ? "text-rose" : "text-emerald"}">${esc(silentText)}</div>
           <div class="kpi-sub">${esc(silentSub)}</div>
         </article>
       </section>
     `;
 
-    // Maximum 3 Prioritized Next Actions
-    const topThree = activeItems.slice(0, 3);
-    const actionsHtml = `
-      <section class="card">
+    // 3 & 4. Top Priority Issue + Next 2 Distinct Recommended Actions (Explicitly Deduplicated)
+    let spotlightHtml = "";
+    if (topIssue) {
+      const sev = topIssue.severity || "medium";
+      const sevClass = sev === "critical" ? "" : sev === "high" ? "sev-high" : "sev-medium";
+      const dataAttrs = [
+        `data-goto="${esc(topIssue.goto)}"`,
+        topIssue.subTab ? `data-subtab="${esc(topIssue.subTab)}"` : "",
+        topIssue.freshness ? `data-set-freshness="${esc(topIssue.freshness)}"` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      spotlightHtml = `
+        <article class="card priority-spotlight ${sevClass}">
+          <div class="spotlight-body">
+            <div class="spotlight-kicker">Top Priority Issue · ${esc(sev).toUpperCase()}</div>
+            <h2 class="spotlight-title">${esc(humanizeOperatorCopy(topIssue.plainTitle))}</h2>
+            <div class="spotlight-meta">
+              <div><strong>Where:</strong> ${esc(humanizeOperatorCopy(topIssue.where))}</div>
+              <div><strong>Observed:</strong> ${esc(humanizeOperatorCopy(topIssue.whatHappened))}</div>
+              <div><strong>Next step:</strong> ${esc(humanizeOperatorCopy(topIssue.nextStep))}</div>
+            </div>
+          </div>
+          <div class="spotlight-footer">
+            <button type="button" class="btn btn-primary" ${dataAttrs}>${esc(topIssue.ctaLabel)}</button>
+          </div>
+        </article>
+      `;
+    } else {
+      spotlightHtml = `
+        <article class="card priority-clear">
+          <div class="spotlight-kicker text-emerald">All Clear Right Now</div>
+          <h2 class="spotlight-title">No urgent building issues detected</h2>
+          <div class="spotlight-meta">All monitored simulated devices and rooms are within configured thresholds.</div>
+        </article>
+      `;
+    }
+
+    const nextActionsHtml = `
+      <article class="card home-next-card">
         <div class="panel-header" style="margin-bottom:12px;">
           <div>
-            <h2>Recommended Next Actions</h2>
-            <p class="panel-sub">Prioritized from live simulated sensor rules (no predictive failure claims)</p>
+            <h2>Next Recommended Actions</h2>
+            <p class="panel-sub">Additional distinct items beyond the top priority issue</p>
           </div>
-          <button type="button" class="btn btn-secondary" data-goto="actions">See all actions →</button>
+          <button type="button" class="btn btn-secondary" data-goto="actions">View all →</button>
         </div>
         <div class="home-action-list">
           ${
-            topThree.length
-              ? topThree
+            nextDistinctActions.length
+              ? nextDistinctActions
                   .map((item) => {
-                    const meta = _plainDecisionMeta(item);
                     const attrs = [
-                      `data-goto="${esc(meta.goto)}"`,
-                      meta.subTab ? `data-subtab="${esc(meta.subTab)}"` : "",
-                      meta.freshness ? `data-set-freshness="${esc(meta.freshness)}"` : "",
+                      `data-goto="${esc(item.goto)}"`,
+                      item.subTab ? `data-subtab="${esc(item.subTab)}"` : "",
+                      item.freshness ? `data-set-freshness="${esc(item.freshness)}"` : "",
                     ]
                       .filter(Boolean)
                       .join(" ");
                     return `
                       <div class="home-action-row">
                         <div class="home-action-main">
-                          <div class="home-action-title">${sevBadge(item.severity || "medium")} <span>${esc(meta.title)}</span></div>
-                          <div class="home-action-desc">${esc(item.recommended_action || item.business_impact)}</div>
+                          <div class="home-action-title">${sevBadge(item.severity || "medium")} <span>${esc(humanizeOperatorCopy(item.plainTitle))}</span></div>
+                          <div class="home-action-desc">${esc(humanizeOperatorCopy(item.nextStep))}</div>
                         </div>
-                        <button type="button" class="btn btn-secondary" ${attrs}>${esc(meta.ctaLabel)}</button>
+                        <button type="button" class="btn btn-secondary" ${attrs}>${esc(item.ctaLabel)}</button>
                       </div>
                     `;
                   })
                   .join("")
-              : `<div class="empty-state">No actions required right now — continue routine monitoring.</div>`
+              : `<div class="empty-state">${
+                  topIssue
+                    ? "No additional operational actions beyond the top priority issue."
+                    : "No actions required right now — continue routine monitoring."
+                }</div>`
           }
         </div>
+      </article>
+    `;
+
+    const decisionSplitHtml = `
+      <section class="home-decision-grid" aria-label="Top Priority and Next Actions">
+        ${spotlightHtml}
+        ${nextActionsHtml}
       </section>
     `;
 
-    // One Simple Trend Visualization (only when useful data exists)
+    // 5. Power Usage Chart (Dynamic Building/Campus Heading + Clear Units & Teal Accent)
     let trendHtml = "";
     if (tr && Array.isArray(tr.series) && tr.series.length >= 2) {
+      const latestPt = tr.series[tr.series.length - 1];
+      const latestLabel =
+        latestPt && latestPt.feeder_power_w != null ? fmtKw(latestPt.feeder_power_w) : "Unavailable";
+      const selectedBldg =
+        state.buildingId && ov && Array.isArray(ov.buildings)
+          ? ov.buildings.find((b) => b.building_id === state.buildingId)
+          : null;
+      const bSelEl = document.getElementById("buildingFilter");
+      const chartScopeName = state.buildingId
+        ? (selectedBldg && selectedBldg.building_name) ||
+          (bSelEl && bSelEl.selectedOptions && bSelEl.selectedOptions[0]
+            ? bSelEl.selectedOptions[0].textContent
+            : "Selected Building")
+        : "Campus";
       trendHtml = `
         <section class="card">
           <div class="panel-header" style="margin-bottom:8px;">
             <div>
-              <h2>Campus Power Usage (Last ${state.hours}h)</h2>
-              <p class="panel-sub">Main building meters across selected scope</p>
+              <h2>${esc(chartScopeName)} Power Usage (Last ${state.hours}h)</h2>
+              <p class="panel-sub">Main building meters across selected scope · Latest: ${esc(latestLabel)}</p>
             </div>
             <span class="badge badge-slate">Simulated Demo Trend</span>
           </div>
           <div class="chart-wrap">
             ${renderSvgLineChart(
               tr.series,
-              [{ key: "feeder_power_w", label: "Building Power (W)", color: "#38bdf8" }],
+              [{ key: "feeder_power_w", label: "Building Power (W)", color: "#2dd4bf" }],
               "Power (W)"
             )}
           </div>
@@ -848,7 +953,7 @@
       `;
     }
 
-    el.innerHTML = `${statusHtml}${spotlightHtml}${kpisHtml}${actionsHtml}${trendHtml}`;
+    el.innerHTML = `${pulseRibbonHtml}${kpisHtml}${decisionSplitHtml}${trendHtml}`;
   }
 
   /* ---- 2. ACTIONS CENTER (Phase 2 Redesign) ---- */
@@ -2411,7 +2516,10 @@
     document.getElementById("viewSubtitle").textContent = meta.subtitle;
 
     document.querySelectorAll(".nav-item").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.view === state.activeView);
+      const isActive = btn.dataset.view === state.activeView;
+      btn.classList.toggle("active", isActive);
+      if (isActive) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     });
     document.querySelectorAll(".view-panel").forEach((panel) => {
       panel.classList.toggle("active", panel.dataset.viewPanel === state.activeView);
@@ -2469,7 +2577,13 @@
     return res.json();
   }
 
+  function currentScopeKey() {
+    return `${state.buildingId}|${state.hours}|${state.threshold}`;
+  }
+
   async function loadAiPreview(questionId) {
+    const reqPreviewSeq = ++state.aiPreviewSeq;
+    const reqScope = currentScopeKey();
     state.selectedQuestionId = questionId;
     state.aiLoading = true;
     if (state.activeView === "ask" || state.activeView === "eng-contracts") renderActiveView();
@@ -2480,13 +2594,18 @@
         freshness_threshold: String(state.threshold),
       });
       if (state.buildingId) qs.set("building_id", state.buildingId);
-      state.aiPreview = await fetchJson(`/api/demo/ai-preview?${qs.toString()}`);
+      const previewData = await fetchJson(`/api/demo/ai-preview?${qs.toString()}`);
+      if (reqPreviewSeq !== state.aiPreviewSeq || reqScope !== currentScopeKey()) return;
+      state.aiPreview = previewData;
       showError("");
     } catch (err) {
+      if (reqPreviewSeq !== state.aiPreviewSeq || reqScope !== currentScopeKey()) return;
       showError(`Question preview temporarily unavailable (${err.message}).`);
     } finally {
-      state.aiLoading = false;
-      if (state.activeView === "ask" || state.activeView === "eng-contracts") renderActiveView();
+      if (reqPreviewSeq === state.aiPreviewSeq && reqScope === currentScopeKey()) {
+        state.aiLoading = false;
+        if (state.activeView === "ask" || state.activeView === "eng-contracts") renderActiveView();
+      }
     }
   }
 
@@ -2502,6 +2621,17 @@
   }
 
   async function refreshAll() {
+    const reqSeq = ++state.refreshSeq;
+    const reqScope = currentScopeKey();
+    if (state.lastScopeKey && state.lastScopeKey !== reqScope) {
+      state.data.overview = null;
+      state.data.impact = null;
+      state.data.trends = null;
+      state.data.devices = null;
+      state.data.commissioning = null;
+    }
+    state.lastScopeKey = reqScope;
+
     const common = new URLSearchParams({
       hours: String(state.hours),
       freshness_threshold: String(state.threshold),
@@ -2526,6 +2656,10 @@
     }
 
     const settled = await Promise.allSettled(jobs.map(([, url]) => fetchJson(url)));
+    // Discard obsolete responses if a newer refresh or scope change occurred while in flight.
+    if (reqSeq !== state.refreshSeq || reqScope !== currentScopeKey()) {
+      return;
+    }
     const failedNames = [];
     let succeededCount = 0;
 
@@ -2577,6 +2711,16 @@
     document.getElementById("sidebarBackdrop").classList.add("hidden");
   }
 
+  function setEngSectionExpanded(expanded) {
+    const links = document.getElementById("engLinks");
+    const arrow = document.getElementById("engArrow");
+    const toggle = document.getElementById("engToggleBtn");
+    if (!links || !arrow || !toggle) return;
+    links.classList.toggle("hidden", !expanded);
+    arrow.textContent = expanded ? "▾" : "▸";
+    toggle.setAttribute("aria-expanded", String(expanded));
+  }
+
   function setActiveView(viewId, opts = {}) {
     if (!VIEW_META[viewId]) return;
     if (viewId === "spaces" && opts.subTab) {
@@ -2588,9 +2732,15 @@
     if (opts.freshness !== undefined) {
       state.assetFreshness = opts.freshness;
     }
+    if (viewId.startsWith("eng-")) {
+      setEngSectionExpanded(true);
+    }
     state.activeView = viewId;
     closeMobileNav();
     renderActiveView();
+    window.scrollTo({ top: 0, behavior: "instant" });
+    const vc = document.getElementById("viewContainer");
+    if (vc) vc.scrollTop = 0;
     if (
       (viewId === "ask" || viewId === "eng-contracts") &&
       !state.aiPreview &&
@@ -2869,16 +3019,26 @@
     document.getElementById("closeDrawerBtn").addEventListener("click", closeDeviceDrawer);
     document.getElementById("deviceDrawerBackdrop").addEventListener("click", closeDeviceDrawer);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.drawerDeviceId) {
-        closeDeviceDrawer();
+      if (e.key === "Escape") {
+        if (state.drawerDeviceId) closeDeviceDrawer();
+        closeMobileNav();
       }
     });
 
+    const disclaimerBtn = document.getElementById("disclaimerToggleBtn");
+    if (disclaimerBtn) {
+      disclaimerBtn.addEventListener("click", () => {
+        const detail = document.getElementById("disclaimerDetail");
+        if (!detail) return;
+        const hidden = detail.classList.toggle("hidden");
+        disclaimerBtn.setAttribute("aria-expanded", String(!hidden));
+        disclaimerBtn.textContent = hidden ? "Details" : "Hide";
+      });
+    }
+
     document.getElementById("engToggleBtn").addEventListener("click", () => {
       const links = document.getElementById("engLinks");
-      const hidden = links.classList.toggle("hidden");
-      document.getElementById("engArrow").textContent = hidden ? "▸" : "▾";
-      document.getElementById("engToggleBtn").setAttribute("aria-expanded", String(!hidden));
+      setEngSectionExpanded(links.classList.contains("hidden"));
     });
 
     document.getElementById("buildingFilter").addEventListener("change", (e) => {
@@ -2900,6 +3060,16 @@
     // Delegated click & input handlers inside view container
     const container = document.getElementById("viewContainer");
     container.addEventListener("click", (e) => {
+      const selectBldg = e.target.closest("[data-select-building]");
+      if (selectBldg) {
+        const nextId = selectBldg.dataset.selectBuilding || "";
+        state.buildingId = state.buildingId === nextId ? "" : nextId;
+        const bFilter = document.getElementById("buildingFilter");
+        if (bFilter) bFilter.value = state.buildingId;
+        state.aiPreview = null;
+        refreshAll();
+        return;
+      }
       const inspectEl = e.target.closest("[data-inspect-device]");
       if (inspectEl) {
         openDeviceDrawer(inspectEl.dataset.inspectDevice);

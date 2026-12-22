@@ -9,10 +9,17 @@
 <body>
   <!-- Concise Persistent Simulated Data Disclaimer -->
   <div class="disclaimer-banner" role="alert">
-    <span class="badge badge-amber">SIMULATED DEMO DATA</span>
-    <span class="disclaimer-copy">
+    <div class="disclaimer-row">
+      <span class="badge badge-amber">SIMULATED DEMO DATA</span>
+      <span class="disclaimer-copy">
+        Sample campus data (Building A &amp; B) backed by an isolated demo database · No live building hardware, utility tariffs, or AI model connected.
+      </span>
+      <span class="disclaimer-mobile-short mobile-only">Sample campus data · Zero LLM</span>
+      <button type="button" class="disclaimer-toggle mobile-only" id="disclaimerToggleBtn" aria-expanded="false" aria-controls="disclaimerDetail">Details</button>
+    </div>
+    <div class="disclaimer-mobile-detail hidden" id="disclaimerDetail">
       Sample campus data (Building A &amp; B) backed by an isolated demo database · No live building hardware, utility tariffs, or AI model connected.
-    </span>
+    </div>
   </div>
 
   <div class="app-shell">
@@ -22,60 +29,84 @@
     <!-- Simplified Product Navigation Rail -->
     <aside class="sidebar" id="sidebar" aria-label="Product Navigation">
       <div class="sidebar-brand">
-        <div class="brand-mark" aria-hidden="true">NC</div>
-        <div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="18" rx="1"/>
+            <rect x="14" y="8" width="7" height="13" rx="1"/>
+            <path d="M10 12h4"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
           <div class="brand-title">NexusCore</div>
-          <div class="brand-sub">Main Campus (Demo)</div>
+          <div class="brand-sub">Main Campus · Demo</div>
         </div>
         <button type="button" class="icon-btn mobile-only" id="closeNavBtn" aria-label="Close navigation" style="margin-left:auto;">✕</button>
       </div>
 
       <nav class="nav-scroll" aria-label="Primary Destinations">
-        <button type="button" class="nav-item active" data-view="home">
-          <span class="nav-icon" aria-hidden="true">◈</span>
+        <button type="button" class="nav-item active" data-view="home" aria-current="page">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          </span>
           <span class="nav-label">Home</span>
         </button>
         <button type="button" class="nav-item" data-view="actions">
-          <span class="nav-icon" aria-hidden="true">⚡</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          </span>
           <span class="nav-label">Actions</span>
           <span class="nav-pill hidden" id="navActionsCount">0</span>
         </button>
         <button type="button" class="nav-item" data-view="energy">
-          <span class="nav-icon" aria-hidden="true">∿</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          </span>
           <span class="nav-label">Energy</span>
         </button>
         <button type="button" class="nav-item" data-view="spaces">
-          <span class="nav-icon" aria-hidden="true">▦</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 9h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>
+          </span>
           <span class="nav-label">Spaces &amp; Comfort</span>
         </button>
         <button type="button" class="nav-item" data-view="devices">
-          <span class="nav-icon" aria-hidden="true">◉</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+          </span>
           <span class="nav-label">Devices &amp; Handover</span>
           <span class="nav-pill warn hidden" id="navAssetWarnCount">0</span>
         </button>
         <button type="button" class="nav-item" data-view="ask">
-          <span class="nav-icon" aria-hidden="true">✦</span>
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          </span>
           <span class="nav-label">Ask NexusCore</span>
         </button>
       </nav>
 
-      <!-- Secondary Expandable Engineering & Data Section -->
+      <!-- Secondary Expandable Engineering & Data Section (Collapsed by Default) -->
       <div class="eng-section">
-        <button type="button" class="eng-toggle" id="engToggleBtn" aria-expanded="true" aria-controls="engLinks">
+        <button type="button" class="eng-toggle" id="engToggleBtn" aria-expanded="false" aria-controls="engLinks">
           <span>Engineering &amp; Data</span>
-          <span id="engArrow" aria-hidden="true">▾</span>
+          <span id="engArrow" aria-hidden="true">▸</span>
         </button>
-        <div class="eng-links" id="engLinks">
+        <div class="eng-links hidden" id="engLinks">
           <button type="button" class="nav-item" data-view="eng-trust">
-            <span class="nav-icon" aria-hidden="true">✓</span>
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+            </span>
             <span class="nav-label">Pipeline &amp; Data Trust</span>
           </button>
           <button type="button" class="nav-item" data-view="eng-export">
-            <span class="nav-icon" aria-hidden="true">⇩</span>
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
             <span class="nav-label">Data Export</span>
           </button>
           <button type="button" class="nav-item" data-view="eng-contracts">
-            <span class="nav-icon" aria-hidden="true">⌘</span>
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </span>
             <span class="nav-label">System &amp; AI Contracts</span>
           </button>
         </div>
@@ -117,7 +148,17 @@
       <!-- Active View Container -->
       <main class="view-container" id="viewContainer">
         <!-- Primary Destinations -->
-        <section class="view-panel active home-canvas" id="view-home" data-view-panel="home"></section>
+        <section class="view-panel active home-canvas" id="view-home" data-view-panel="home">
+          <div class="skeleton-shell" aria-busy="true" aria-label="Loading building telemetry">
+            <div class="skeleton-card skeleton-hero"></div>
+            <div class="skeleton-grid-3">
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+            </div>
+            <div class="skeleton-card skeleton-wide"></div>
+          </div>
+        </section>
         <section class="view-panel" id="view-actions" data-view-panel="actions"></section>
         <section class="view-panel" id="view-energy" data-view-panel="energy"></section>
         <section class="view-panel" id="view-spaces" data-view-panel="spaces"></section>
